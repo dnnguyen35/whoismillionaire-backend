@@ -1,0 +1,20 @@
+app:
+  auth:
+    cookies:
+      secure: ${AUTH_COOKIE_SECURE:false}
+spring:
+  datasource:
+    url: ${DEV_DB_URL:jdbc:h2:file:./var/db/gambleking;DB_CLOSE_ON_EXIT=FALSE}
+    username: ${DEV_DB_USERNAME:sa}
+    password: ${DEV_DB_PASSWORD:}
+    driver-class-name: org.h2.Driver
+  h2:
+    console:
+      enabled: ${H2_CONSOLE_ENABLED:false}
+      path: /h2-console
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true

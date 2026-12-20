@@ -1,0 +1,20 @@
+# Only build inputs enter the context; host artifacts, data and secrets stay out.
+**
+!Dockerfile
+!.dockerignore
+!mvnw
+!pom.xml
+!.mvn/
+!.mvn/wrapper/
+!.mvn/wrapper/maven-wrapper.properties
+!src/
+!src/**
+# Never include local secrets or generated output even under an allowed source tree.
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.log
+**/target/
+# Private question banks are uploaded separately through the ADMIN API.
+src/main/resources/data/

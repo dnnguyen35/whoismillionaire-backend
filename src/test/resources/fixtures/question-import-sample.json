@@ -1,0 +1,56 @@
+[
+  {
+    "id": "MOCK_Q001",
+    "tier": 1,
+    "difficulty": 1,
+    "category": "MOCK_GENERAL",
+    "subcategory": "MOCK_SHARED",
+    "region": "VN",
+    "question": "Synthetic question one: which option is marked first?",
+    "options": {
+      "A": "Mock first option",
+      "B": "Mock second option",
+      "C": "Mock third option",
+      "D": "Mock fourth option"
+    },
+    "correctAnswer": "A",
+    "explanation": "Synthetic fixture: the first option is marked correct.",
+    "conceptKey": "mock.question.first"
+  },
+  {
+    "id": "MOCK_Q002",
+    "tier": 2,
+    "difficulty": 4,
+    "category": "MOCK_GENERAL",
+    "subcategory": "MOCK_SECOND",
+    "region": "VN",
+    "question": "Synthetic question two: which option is marked second?",
+    "options": {
+      "A": "Mock option one",
+      "B": "Mock option two",
+      "C": "Mock option three",
+      "D": "Mock option four"
+    },
+    "correctAnswer": "B",
+    "explanation": "Synthetic fixture: the second option is marked correct.",
+    "conceptKey": "mock.question.second"
+  },
+  {
+    "id": "MOCK_Q003",
+    "tier": 3,
+    "difficulty": 7,
+    "category": "MOCK_OTHER",
+    "subcategory": "MOCK_SHARED",
+    "region": "GLOBAL",
+    "question": "Synthetic question three: which option is marked fourth?",
+    "options": {
+      "A": "Mock north option",
+      "B": "Mock south option",
+      "C": "Mock east option",
+      "D": "Mock west option"
+    },
+    "correctAnswer": "D",
+    "explanation": "Synthetic fixture: the fourth option is marked correct.",
+    "conceptKey": "mock.question.fourth"
+  }
+]

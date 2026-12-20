@@ -1,0 +1,150 @@
+# Local development stack using the prod application profile; not a VPS deployment.
+name: gambleking-local
+
+x-logging: &bounded-logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "2"
+
+services:
+  backend:
+    image: gambleking-backend:local
+    build:
+      context: .
+      target: runtime
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-gambleking_local}
+      DB_USERNAME: ${DB_USERNAME:?Set a local database username}
+      DB_PASSWORD: ${DB_PASSWORD:?Set a local database password}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set a Base64 JWT key of at least 32 random bytes}
+      JWT_ISSUER: ${JWT_ISSUER:-gambleking-backend}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-gambleking-web}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
+      AUTH_COOKIE_SECURE: "true"
+      AUTH_ACCESS_LIFETIME: ${AUTH_ACCESS_LIFETIME:-15m}
+      AUTH_FAMILY_LIFETIME: ${AUTH_FAMILY_LIFETIME:-7d}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_DATABASE: "0"
+      REDIS_USERNAME: ""
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set a local Redis password}
+      REDIS_SSL_ENABLED: "false"
+      REDIS_CONNECT_TIMEOUT: ${REDIS_CONNECT_TIMEOUT:-2s}
+      REDIS_COMMAND_TIMEOUT: ${REDIS_COMMAND_TIMEOUT:-2s}
+      RATE_LIMIT_NAMESPACE: gambleking:compose:rate
+      PASSWORD_RESET_MAIL_KEY: ${PASSWORD_RESET_MAIL_KEY:?Set a separate Base64 mail key of exactly 32 random bytes}
+      PASSWORD_RESET_URL: ${PASSWORD_RESET_URL:?Set an HTTPS frontend reset URL}
+      PASSWORD_RESET_FROM: ${PASSWORD_RESET_FROM:-noreply@example.invalid}
+      PASSWORD_RESET_DELIVERY_ENABLED: ${PASSWORD_RESET_DELIVERY_ENABLED:-false}
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_USERNAME: ""
+      SMTP_PASSWORD: ""
+      SMTP_AUTH: "false"
+      SMTP_STARTTLS: "false"
+      BOOTSTRAP_ADMIN_ENABLED: ${BOOTSTRAP_ADMIN_ENABLED:-false}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      BOOTSTRAP_ADMIN_NICKNAME: ${BOOTSTRAP_ADMIN_NICKNAME:-Administrator}
+      R2_ENABLED: ${R2_ENABLED:-false}
+      R2_ENDPOINT: ${R2_ENDPOINT:-}
+      R2_BUCKET: ${R2_BUCKET:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "5"
+      SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "1"
+      SERVER_TOMCAT_THREADS_MAX: "32"
+      SERVER_TOMCAT_THREADS_MIN_SPARE: "2"
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=60.0 -XX:+ExitOnOutOfMemoryError
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    # Existing public, stateless endpoint; discard CSRF body/cookie, never log it.
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "4", "--output", "/dev/null", "http://localhost:8080/api/auth/csrf"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    mem_limit: ${BACKEND_MEMORY_LIMIT:-768m}
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    logging: *bounded-logging
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${DB_NAME:-gambleking_local}
+      POSTGRES_USER: ${DB_USERNAME:?Set a local database username}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set a local database password}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: ${POSTGRES_MEMORY_LIMIT:-512m}
+    logging: *bounded-logging
+
+  redis:
+    image: redis:7.4-alpine
+    user: redis
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set a local Redis password}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set a local Redis password}
+    command:
+      - sh
+      - -c
+      - >-
+        exec redis-server --appendonly yes --appendfsync everysec --save ''
+        --maxmemory 64mb --maxmemory-policy noeviction
+        --requirepass "$$REDIS_PASSWORD"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: ${REDIS_MEMORY_LIMIT:-192m}
+    security_opt:
+      - no-new-privileges:true
+    logging: *bounded-logging
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    user: "10001:10001"
+    environment:
+      MP_MAX_MESSAGES: "100"
+      MP_MAX_MESSAGE_SIZE: "1"
+      MP_DISABLE_VERSION_CHECK: "true"
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    mem_limit: ${MAILPIT_MEMORY_LIMIT:-128m}
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    logging: *bounded-logging
+
+volumes:
+  postgres-data:
+  redis-data:

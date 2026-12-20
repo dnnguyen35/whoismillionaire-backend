@@ -1,0 +1,43 @@
+version: 2.1
+
+jobs:
+  build-and-test:
+    machine:
+      image: ubuntu-2404:2026.12.1
+    resource_class: arm.medium
+    environment:
+      DOCKER_BUILDKIT: "1"
+    steps:
+      - checkout
+      - run:
+          name: Build, test and export artifacts
+          no_output_timeout: 20m
+          command: |
+            mkdir -p target/ci-artifacts/surefire-reports target/ci-logs
+            if ! docker build --progress=plain --target ci-artifacts \
+              --output type=local,dest=target/ci-artifacts . \
+              > target/ci-logs/build.log 2>&1; then
+              tail -n 80 target/ci-logs/build.log
+              exit 1
+            fi
+      - run:
+          name: Build runtime image
+          command: |
+            if ! docker build --progress=plain --target runtime \
+              -t gambleking-backend:ci . > target/ci-logs/runtime.log 2>&1; then
+              tail -n 80 target/ci-logs/runtime.log
+              exit 1
+            fi
+      - store_test_results:
+          path: target/ci-artifacts/surefire-reports
+      - store_artifacts:
+          path: target/ci-artifacts
+          destination: build
+      - store_artifacts:
+          path: target/ci-logs
+          destination: logs
+
+workflows:
+  ci:
+    jobs:
+      - build-and-test

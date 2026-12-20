@@ -1,0 +1,28 @@
+app:
+  audio-storage:
+    enabled: false
+  game-lifecycle:
+    enabled: false
+  bootstrap-admin:
+    enabled: false
+  password-recovery:
+    delivery-enabled: false
+    # Public fixture key, used only by the offline test profile.
+    encryption-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+  auth:
+    cookies:
+      secure: false
+spring:
+  datasource:
+    url: jdbc:h2:mem:gambleking-test;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+  h2:
+    console:
+      enabled: false
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
