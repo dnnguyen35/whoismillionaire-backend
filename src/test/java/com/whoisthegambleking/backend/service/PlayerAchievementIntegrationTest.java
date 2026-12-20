@@ -59,7 +59,6 @@ class PlayerAchievementIntegrationTest extends AuthenticationHttpSupport {
     @Autowired private RefreshTokenRepository credentials;
     @Autowired private GameSessionRepository games;
     @Autowired private PlayerAchievementMapper mapper;
-    @Autowired private GuestUpgradeAuthenticationService upgrades;
     private PlayerPrincipal owner;
     private PlayerPrincipal other;
     private UUID rule;
@@ -81,7 +80,7 @@ class PlayerAchievementIntegrationTest extends AuthenticationHttpSupport {
             var kind = account ? PrincipalType.ACCOUNT : PrincipalType.GUEST;
             var family = new AuthSession(player, kind, BASE, NOW.plusSeconds(3600)); entities.persist(family);
             return new PlayerPrincipal(player.getId(), kind, account ? linked.getId() : null, family.getId(),
-                    account ? AccountRole.PLAYER : null);
+                    AccountRole.PLAYER);
         });
     }
 
@@ -278,7 +277,7 @@ class PlayerAchievementIntegrationTest extends AuthenticationHttpSupport {
 
     @Test void actualGuestUpgradeKeepsSummaryAndRetiresTheOldGuestIdentity() {
         var original = achievements.summary(owner);
-        var upgraded = upgrades.upgrade(owner, "history-upgraded@example.test", PASSWORD);
+        var upgraded = upgrade(owner, "history-upgraded@example.test", PASSWORD);
         assertThat(upgraded.player().playerId()).isEqualTo(owner.playerId());
         UUID account = jdbc.queryForObject("SELECT account_id FROM players WHERE id=?", UUID.class, owner.playerId());
         var linked = new PlayerPrincipal(owner.playerId(), PrincipalType.ACCOUNT, account, upgraded.authSessionId(), AccountRole.PLAYER);

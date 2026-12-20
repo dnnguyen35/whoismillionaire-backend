@@ -59,7 +59,6 @@ class GameHistoryIntegrationTest extends AuthenticationHttpSupport {
     @Autowired private RefreshTokenRepository credentials;
     @Autowired private GameSessionRepository games;
     @Autowired private GameExitMapper mapper;
-    @Autowired private GuestUpgradeAuthenticationService upgrades;
     private PlayerPrincipal owner;
     private PlayerPrincipal other;
     private UUID rule;
@@ -83,7 +82,7 @@ class GameHistoryIntegrationTest extends AuthenticationHttpSupport {
             var kind = account ? PrincipalType.ACCOUNT : PrincipalType.GUEST;
             var family = new AuthSession(player, kind, BASE, NOW.plusSeconds(3600)); entities.persist(family);
             return new PlayerPrincipal(player.getId(), kind, account ? linked.getId() : null, family.getId(),
-                    account ? AccountRole.PLAYER : null);
+                    AccountRole.PLAYER);
         });
     }
 
@@ -215,7 +214,7 @@ class GameHistoryIntegrationTest extends AuthenticationHttpSupport {
 
     @Test void actualGuestUpgradeKeepsHistoryAndRetiresTheOldGuestIdentity() {
         var original = history.list(owner, null, null, 0, 20);
-        var upgraded = upgrades.upgrade(owner, "history-upgraded@example.test", PASSWORD);
+        var upgraded = upgrade(owner, "history-upgraded@example.test", PASSWORD);
         assertThat(upgraded.player().playerId()).isEqualTo(owner.playerId());
         UUID account = jdbc.queryForObject("SELECT account_id FROM players WHERE id=?", UUID.class, owner.playerId());
         var linked = new PlayerPrincipal(owner.playerId(), PrincipalType.ACCOUNT, account, upgraded.authSessionId(), AccountRole.PLAYER);

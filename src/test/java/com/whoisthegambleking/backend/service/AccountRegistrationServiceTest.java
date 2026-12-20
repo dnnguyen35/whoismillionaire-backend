@@ -1,5 +1,11 @@
 package com.whoisthegambleking.backend.service;
 
+import com.whoisthegambleking.backend.configuration.AuthProperties;
+import com.whoisthegambleking.backend.configuration.RateLimitProperties;
+import com.whoisthegambleking.backend.dto.response.PlayerProfileResponse;
+import com.whoisthegambleking.backend.repository.AuthSessionRepository;
+import com.whoisthegambleking.backend.repository.LoginIdentityRepository;
+import com.whoisthegambleking.backend.repository.RefreshTokenRepository;
 import com.whoisthegambleking.backend.entity.Account;
 import com.whoisthegambleking.backend.entity.Player;
 import com.whoisthegambleking.backend.enums.AccountRole;
@@ -12,6 +18,7 @@ import com.whoisthegambleking.backend.repository.AccountRepository;
 import com.whoisthegambleking.backend.repository.PlayerRepository;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -25,6 +32,13 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import javax.crypto.spec.SecretKeySpec;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.List;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.sql.SQLException;
@@ -39,6 +53,10 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -56,21 +74,52 @@ class AccountRegistrationServiceTest {
     @Mock private PlayerRepository players;
     @Mock private PasswordEncoder encoder;
     private final PlayerMapper mapper = Mappers.getMapper(PlayerMapper.class);
-    private AccountRegistrationService service;
+    private RegistrationFlow service;
+    @Mock private AuthSessionRepository families;
+    @Mock private StringRedisTemplate redis;
+    @Mock private RedisScript<List> script;
+    @Mock private ResetMailCipher cipher;
+
+    private record RegistrationFlow(PendingSignupService pending, SignupCompletionService completion) {
+        PlayerProfileResponse register(String email, String password, String nickname, AvatarCode avatar) {
+            var session = pending.begin(email, password, nickname, avatar, null);
+            // Synthetic already-verified claim: these cases cover validation/persistence,
+            // while OTP proof/claim ownership are exercised in the dedicated signup tests.
+            var claim = new PendingSignupService.Claim(session.cookie(), session.pending(), session.cookie());
+            return completion.complete(claim, null, new SignupCompletionService.Outcome()).player();
+        }
+    }
 
     @BeforeEach
     void setUp() {
+        TransactionSynchronizationManager.initSynchronization();
+        lenient().when(families.saveAndFlush(any())).thenAnswer(call -> call.getArgument(0));
+        lenient().when(cipher.protect(anyString(), any())).thenReturn("encrypted-otp-fixture");
+        lenient().when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+                .thenAnswer(call -> List.of("OK", call.getArgument(5), ""));
         service = serviceWith(mapper, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
-    private AccountRegistrationService serviceWith(PlayerMapper selectedMapper, Clock selectedClock) {
-        return new AccountRegistrationService(accounts, players, new CredentialValidator(),
-                new PlayerProfileValidator(), encoder, selectedMapper, selectedClock);
+    @AfterEach
+    void clearSynchronization() { TransactionSynchronizationManager.clearSynchronization(); }
+
+    private RegistrationFlow serviceWith(PlayerMapper selectedMapper, Clock selectedClock) {
+        var random = new SecureRandom();
+        var secrets = new RefreshCredentialService(random);
+        var pending = new PendingSignupService(redis, script,
+                new RateLimitProperties("test:registration", null, null, null, null, null, null, null),
+                new CredentialValidator(), new PlayerProfileValidator(), encoder, secrets, cipher,
+                JsonMapper.builder().build(), random, selectedClock, new SecretKeySpec(new byte[32], "HmacSHA256"));
+        var completion = new SignupCompletionService(accounts, players, mock(LoginIdentityRepository.class),
+                mock(RefreshTokenRepository.class), families, mock(RefreshTokenIssuanceService.class),
+                mock(AccessTokenService.class), selectedMapper, secrets,
+                new AuthProperties(Duration.ofMinutes(15), Duration.ofDays(7)), selectedClock);
+        return new RegistrationFlow(pending, completion);
     }
 
     private void allowSaves() {
         when(accounts.saveAndFlush(any(Account.class))).thenAnswer(call -> call.getArgument(0));
-        when(players.save(any(Player.class))).thenAnswer(call -> call.getArgument(0));
+        when(players.saveAndFlush(any(Player.class))).thenAnswer(call -> call.getArgument(0));
         when(encoder.encode(PASSWORD)).thenReturn(HASH);
     }
 
@@ -85,11 +134,12 @@ class AccountRegistrationServiceTest {
         var accountArgument = ArgumentCaptor.forClass(Account.class);
         var playerArgument = ArgumentCaptor.forClass(Player.class);
         var order = inOrder(accounts, encoder, players);
-        order.verify(accounts).findByEmail(EMAIL);
         order.verify(encoder).encode(PASSWORD);
+        order.verify(accounts).findBySignupId(any());
+        order.verify(accounts).findByEmail(EMAIL);
         order.verify(accounts).saveAndFlush(accountArgument.capture());
-        order.verify(players).save(playerArgument.capture());
-        verify(clock).instant();
+        order.verify(players).saveAndFlush(playerArgument.capture());
+        verify(clock, atLeastOnce()).instant();
         verifyNoMoreInteractions(accounts, players, encoder, clock);
         var account = accountArgument.getValue();
         var player = playerArgument.getValue();
@@ -172,27 +222,33 @@ class AccountRegistrationServiceTest {
 
     @ParameterizedTest
     @EnumSource(AccountRole.class)
-    void rejectsExistingCanonicalIdentityWithoutChangingAccountOrEncoding(AccountRole role) {
+    void rejectsExistingCanonicalIdentityWithoutChangingAccount(AccountRole role) {
         var existing = new Account(EMAIL, "existing-encoded-hash", role, NOW.minusSeconds(3600));
+        when(encoder.encode(PASSWORD)).thenReturn(HASH);
         when(accounts.findByEmail(EMAIL)).thenReturn(Optional.of(existing));
         assertRegistrationConflict(() -> service.register(" PLAYER@EXAMPLE.TEST ", PASSWORD, "Player", null));
         assertThat(existing.getPasswordHash()).isEqualTo("existing-encoded-hash");
         assertThat(existing.getRole()).isEqualTo(role);
         assertThat(existing.getUpdatedAt()).isEqualTo(NOW.minusSeconds(3600));
         assertThat(existing.getRevision()).isZero();
+        verify(accounts).findBySignupId(any());
         verify(accounts).findByEmail(EMAIL);
         verifyNoMoreInteractions(accounts);
-        verifyNoInteractions(encoder, players);
+        verify(encoder).encode(PASSWORD);
+        verifyNoInteractions(players);
     }
 
     @Test
-    void lookupFailurePropagatesBeforeHashingOrWriting() {
+    void lookupFailureAfterPendingHashingPropagatesBeforeDatabaseWrites() {
+        when(encoder.encode(PASSWORD)).thenReturn(HASH);
         var failure = new IllegalStateException("repository unavailable");
         when(accounts.findByEmail(EMAIL)).thenThrow(failure);
         assertThatThrownBy(() -> service.register(EMAIL, PASSWORD, "Player", null)).isSameAs(failure);
+        verify(accounts).findBySignupId(any());
         verify(accounts).findByEmail(EMAIL);
         verifyNoMoreInteractions(accounts);
-        verifyNoInteractions(players, encoder);
+        verify(encoder).encode(PASSWORD);
+        verifyNoInteractions(players);
     }
 
     @Test
@@ -200,9 +256,7 @@ class AccountRegistrationServiceTest {
         var failure = new IllegalStateException("encoder unavailable");
         when(encoder.encode(PASSWORD)).thenThrow(failure);
         assertThatThrownBy(() -> service.register(EMAIL, PASSWORD, "Player", null)).isSameAs(failure);
-        verify(accounts).findByEmail(EMAIL);
-        verifyNoMoreInteractions(accounts);
-        verifyNoInteractions(players);
+        verifyNoInteractions(accounts, players);
     }
 
     @ParameterizedTest
@@ -214,6 +268,7 @@ class AccountRegistrationServiceTest {
         var violation = violation(name, "23505");
         when(accounts.saveAndFlush(any(Account.class))).thenThrow(violation);
         assertRegistrationConflict(() -> service.register(EMAIL, PASSWORD, "Player", null));
+        verify(accounts).findBySignupId(any());
         verify(accounts).findByEmail(EMAIL);
         verify(accounts).saveAndFlush(any(Account.class));
         verifyNoMoreInteractions(accounts);
@@ -254,10 +309,10 @@ class AccountRegistrationServiceTest {
         var managed = new Account(EMAIL, HASH, AccountRole.PLAYER, NOW);
         when(encoder.encode(PASSWORD)).thenReturn(HASH);
         when(accounts.saveAndFlush(any(Account.class))).thenReturn(managed);
-        when(players.save(any(Player.class))).thenAnswer(call -> call.getArgument(0));
+        when(players.saveAndFlush(any(Player.class))).thenAnswer(call -> call.getArgument(0));
         service.register(EMAIL, PASSWORD, "Player", null);
         var player = ArgumentCaptor.forClass(Player.class);
-        verify(players).save(player.capture());
+        verify(players).saveAndFlush(player.capture());
         assertThat(player.getValue().getAccount()).isSameAs(managed);
     }
 
@@ -266,11 +321,12 @@ class AccountRegistrationServiceTest {
         when(encoder.encode(PASSWORD)).thenReturn(HASH);
         when(accounts.saveAndFlush(any(Account.class))).thenAnswer(call -> call.getArgument(0));
         var failure = new DataIntegrityViolationException("player insert rejected");
-        when(players.save(any(Player.class))).thenThrow(failure);
+        when(players.saveAndFlush(any(Player.class))).thenThrow(failure);
         assertThatThrownBy(() -> service.register(EMAIL, PASSWORD, "Player", null)).isSameAs(failure);
+        verify(accounts).findBySignupId(any());
         verify(accounts).findByEmail(EMAIL);
         verify(accounts).saveAndFlush(any(Account.class));
-        verify(players).save(any(Player.class));
+        verify(players).saveAndFlush(any(Player.class));
         verifyNoMoreInteractions(accounts, players);
     }
 

@@ -70,7 +70,6 @@ class LeaderboardIntegrationTest extends AuthenticationHttpSupport {
     @Autowired private RefreshTokenRepository credentials;
     @Autowired private GameSessionRepository games;
     @Autowired private LeaderboardMapper mapper;
-    @Autowired private GuestUpgradeAuthenticationService upgrades;
     @Autowired private GameRuleActivationRepository activations;
     @Autowired private GameRuleRepository rules;
     @Autowired private LeaderboardRepository boards;
@@ -96,7 +95,7 @@ class LeaderboardIntegrationTest extends AuthenticationHttpSupport {
             var kind = account == null ? PrincipalType.GUEST : PrincipalType.ACCOUNT;
             var family = new AuthSession(player, kind, BASE, NOW.plusSeconds(2 * 86400)); entities.persist(family);
             return new PlayerPrincipal(player.getId(), kind, account == null ? null : account.getId(), family.getId(),
-                    account == null ? null : account.getRole());
+                    account == null ? AccountRole.PLAYER : account.getRole());
         });
     }
 
@@ -259,7 +258,7 @@ class LeaderboardIntegrationTest extends AuthenticationHttpSupport {
 
     @Test void actualGuestUpgradeMakesEarlierRunsRankableUnderTheSamePlayerWhileOldGuestIdentityIsDenied() {
         assertThat(list(owner).entries().totalElements()).isEqualTo(1);
-        var upgraded = upgrades.upgrade(owner, "leaderboard-upgraded@example.test", PASSWORD);
+        var upgraded = upgrade(owner, "leaderboard-upgraded@example.test", PASSWORD);
         assertThat(upgraded.player().playerId()).isEqualTo(owner.playerId());
         UUID account = jdbc.queryForObject("SELECT account_id FROM players WHERE id=?", UUID.class, owner.playerId());
         var linked = new PlayerPrincipal(owner.playerId(), PrincipalType.ACCOUNT, account, upgraded.authSessionId(), AccountRole.PLAYER);

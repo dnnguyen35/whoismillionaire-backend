@@ -55,7 +55,6 @@ class QuestionReportIntegrationTest extends AuthenticationHttpSupport {
     @Autowired private GameSessionRepository games;
     @Autowired private GamePresentationCommandRepository commands;
     @Autowired private QuestionReportRepository reports;
-    @Autowired private GuestUpgradeAuthenticationService upgrades;
     private QuestionReportFixtures fixture;
     private final List<UUID> accountIds = new ArrayList<>();
     private PlayerPrincipal owner;
@@ -93,7 +92,7 @@ class QuestionReportIntegrationTest extends AuthenticationHttpSupport {
             }
             var kind = account == null ? PrincipalType.GUEST : PrincipalType.ACCOUNT;
             var family = new AuthSession(player, kind, NOW.minusSeconds(30), NOW.plusSeconds(60)); entities.persist(family);
-            return new PlayerPrincipal(player.getId(), kind, account == null ? null : account.getId(), family.getId(), account == null ? null : account.getRole());
+            return new PlayerPrincipal(player.getId(), kind, account == null ? null : account.getId(), family.getId(), account == null ? AccountRole.PLAYER : account.getRole());
         });
     }
 
@@ -187,7 +186,7 @@ class QuestionReportIntegrationTest extends AuthenticationHttpSupport {
 
     @Test void guestUpgradeRetainsReportIdentityAndRevokesOldGuestAccess() {
         UUID id = submit().report().getId(); var guest = owner;
-        var upgraded = upgrades.upgrade(owner, "upgrade@report.test", PASSWORD);
+        var upgraded = upgrade(owner, "upgrade@report.test", PASSWORD);
         UUID account = jdbc.queryForObject("SELECT account_id FROM players WHERE id=?", UUID.class, owner.playerId());
         owner = new PlayerPrincipal(upgraded.player().playerId(), PrincipalType.ACCOUNT, account, upgraded.authSessionId(), AccountRole.PLAYER);
         assertThat(submit().report().getId()).isEqualTo(id);

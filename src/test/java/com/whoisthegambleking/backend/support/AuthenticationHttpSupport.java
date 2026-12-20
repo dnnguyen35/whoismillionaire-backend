@@ -1,6 +1,14 @@
 package com.whoisthegambleking.backend.support;
 
 import com.whoisthegambleking.backend.configuration.AuthCookies;
+import com.whoisthegambleking.backend.configuration.PlayerPrincipal;
+import com.whoisthegambleking.backend.dto.request.GuestUpgradeRequest;
+import com.whoisthegambleking.backend.service.SignupCompletionService;
+import com.whoisthegambleking.backend.service.SignupOtpService;
+import com.whoisthegambleking.backend.entity.Account;
+import com.whoisthegambleking.backend.entity.Player;
+import com.whoisthegambleking.backend.enums.AccountRole;
+import com.whoisthegambleking.backend.enums.AvatarCode;
 import com.whoisthegambleking.backend.service.AccessTokenService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,6 +23,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -23,6 +32,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.http.MediaType;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -63,7 +73,9 @@ public abstract class AuthenticationHttpSupport {
     protected org.springframework.data.redis.core.script.RedisScript<List> pendingScript;
     @Autowired protected com.whoisthegambleking.backend.service.ResetMailCipher signupCipher;
     @Autowired protected com.whoisthegambleking.backend.service.RefreshCredentialService signupSecrets;
-    @Autowired protected com.whoisthegambleking.backend.service.AccountRegistrationService registrations;
+    @Autowired private PasswordEncoder fixturePasswordEncoder;
+    @Autowired private Clock fixtureClock;
+    @Autowired private SignupOtpService fixtureSignup;
     protected SignupRedisFixture signupRedis;
     protected final JsonMapper json = JsonMapper.builder().build();
 
@@ -141,10 +153,25 @@ public abstract class AuthenticationHttpSupport {
 
     protected MvcResult register() throws Exception {
         // Unrelated endpoint tests need a persisted account fixture, not repeated OTP flows.
-        registrations.register("member@example.test", PASSWORD, "Member", null);
+        String passwordHash = fixturePasswordEncoder.encode(PASSWORD);
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            var now = fixtureClock.instant();
+            var account = new Account("member@example.test", passwordHash, AccountRole.PLAYER, now);
+            var player = new Player("Member", AvatarCode.AVATAR_01, now);
+            entities.persist(account);
+            player.linkAccount(account, now);
+            entities.persist(player);
+        });
         return mvc.perform(authPost("/api/auth/login", json.writeValueAsString(Map.of(
                 "email", "member@example.test", "password", PASSWORD))))
                 .andExpect(status().isOk()).andReturn();
+    }
+
+    protected SignupCompletionService.RegisteredAccount upgrade(PlayerPrincipal principal, String email, String password) {
+        var start = fixtureSignup.upgrade(null, principal, new GuestUpgradeRequest(email, password));
+        var cookie = start.session().cookie();
+        var otp = signupRedis.otp(cookie, signupSecrets, signupCipher);
+        return fixtureSignup.verify(cookie, otp, principal);
     }
 
     protected org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder upgradeVerification(MvcResult guest, String content) throws Exception {

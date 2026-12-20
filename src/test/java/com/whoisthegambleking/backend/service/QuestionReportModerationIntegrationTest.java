@@ -65,7 +65,6 @@ class QuestionReportModerationIntegrationTest extends AuthenticationHttpSupport 
     @Autowired private QuestionVersionRepository versions;
     @Autowired private QuestionReportMapper mapper;
     @Autowired private AdminAuditLogRepository audits;
-    @Autowired private GuestUpgradeAuthenticationService upgrades;
     private QuestionReportFixtures fixture;
     private PlayerPrincipal owner;
     private PlayerPrincipal admin;
@@ -114,7 +113,7 @@ class QuestionReportModerationIntegrationTest extends AuthenticationHttpSupport 
             }
             var kind = administrator ? PrincipalType.ACCOUNT : PrincipalType.GUEST;
             var family = new AuthSession(player, kind, NOW.minusSeconds(30), NOW.plusSeconds(60)); entities.persist(family);
-            return new PlayerPrincipal(playerId, kind, account == null ? null : account.getId(), family.getId(), administrator ? AccountRole.ADMIN : null);
+            return new PlayerPrincipal(playerId, kind, account == null ? null : account.getId(), family.getId(), administrator ? AccountRole.ADMIN : AccountRole.PLAYER);
         });
     }
     private UUID newRun(UUID player, UUID version) {
@@ -291,7 +290,7 @@ class QuestionReportModerationIntegrationTest extends AuthenticationHttpSupport 
     }
 
     @Test void guestUpgradeKeepsOwnedReadIdentityAndRejectsOldGuest() {
-        var registered = upgrades.upgrade(owner, "reader@review.test", PASSWORD);
+        var registered = upgrade(owner, "reader@review.test", PASSWORD);
         var account = jdbc.queryForObject("SELECT account_id FROM players WHERE id=?", UUID.class, owner.playerId());
         var current = new PlayerPrincipal(owner.playerId(), PrincipalType.ACCOUNT, account, registered.authSessionId(), AccountRole.PLAYER);
         assertThat(query.getOwned(current, first).id()).isEqualTo(first);

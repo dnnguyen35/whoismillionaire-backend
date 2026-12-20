@@ -15,7 +15,7 @@ import com.whoisthegambleking.backend.exception.AppException;
 import com.whoisthegambleking.backend.repository.RefreshTokenRepository;
 import com.whoisthegambleking.backend.service.AccessTokenService;
 import com.whoisthegambleking.backend.service.RefreshCredentialService;
-import com.whoisthegambleking.backend.service.RegistrationAuthenticationService;
+import com.whoisthegambleking.backend.service.SignupOtpService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -87,7 +87,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @ActiveProfiles("test")
 @MockitoBean(types = {StringRedisTemplate.class, com.whoisthegambleking.backend.service.PasswordMailSender.class})
-@MockitoSpyBean(types = {RegistrationAuthenticationService.class, RefreshTokenRepository.class, AuthCookies.class, AccessTokenService.class})
+@MockitoSpyBean(types = {SignupOtpService.class, RefreshTokenRepository.class, AuthCookies.class, AccessTokenService.class})
 class RegistrationAccessIntegrationTest {
     private static final String DATABASE_URL = "jdbc:h2:mem:register-http-" + UUID.randomUUID();
     private static final Instant NOW = Instant.parse("2026-12-06T17:00:00.123456Z");
@@ -99,7 +99,7 @@ class RegistrationAccessIntegrationTest {
     private final EntityManager entityManager;
     private final PlatformTransactionManager transactions;
     private final PasswordEncoder encoder;
-    private final RegistrationAuthenticationService registration;
+    private final SignupOtpService registration;
     private final RefreshTokenRepository tokens;
     private final AccessTokenService accessTokens;
     private final RefreshCredentialService credentials;
@@ -120,7 +120,7 @@ class RegistrationAccessIntegrationTest {
     @Autowired
     RegistrationAccessIntegrationTest(MockMvc mvc, JdbcTemplate jdbc, EntityManager entityManager,
                                       PlatformTransactionManager transactions, PasswordEncoder encoder,
-                                      RegistrationAuthenticationService registration, RefreshTokenRepository tokens,
+                                      SignupOtpService registration, RefreshTokenRepository tokens,
                                       AccessTokenService accessTokens, RefreshCredentialService credentials,
                                       AuthCookies cookies, JwtDecoder decoder, StringRedisTemplate redis,
                                       RedisScript<List> script, RateLimitProperties limits,
@@ -249,7 +249,7 @@ class RegistrationAccessIntegrationTest {
         var before = snapshot();
         var result = mvc.perform(request).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.errorCode").value("VALIDATION_ERROR")).andReturn();
-        verify(registration, never()).register(any(), any(), any(), any());
+        verify(registration, never()).register(any(), any());
         assertFailurePreserves(result, before);
         assertOneRegisterAdmission();
     }
@@ -268,7 +268,7 @@ class RegistrationAccessIntegrationTest {
         var before = snapshot();
         var result = mvc.perform(request).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.errorCode").value("INVALID_REQUEST")).andReturn();
-        verify(registration, never()).register(any(), any(), any(), any());
+        verify(registration, never()).register(any(), any());
         assertFailurePreserves(result, before);
         assertOneRegisterAdmission();
     }
@@ -279,7 +279,7 @@ class RegistrationAccessIntegrationTest {
         var before = snapshot();
         var result = mvc.perform(remotePost().cookie(bootstrap.getResponse().getCookie(cookies.csrfName())).content("invalid-json"))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.error.errorCode").value("INVALID_CSRF_TOKEN")).andReturn();
-        verify(registration, never()).register(any(), any(), any(), any());
+        verify(registration, never()).register(any(), any());
         assertFailurePreserves(result, before);
         assertOneRegisterAdmission();
     }
@@ -295,7 +295,7 @@ class RegistrationAccessIntegrationTest {
                 .andExpect(jsonPath("$.error.errorCode").value(failure.equals("limit") ? "RATE_LIMITED" : "RATE_LIMIT_UNAVAILABLE")).andReturn();
         if (failure.equals("limit")) assertThat(result.getResponse().getHeader(HttpHeaders.RETRY_AFTER)).isEqualTo("2");
         assertThat(result.getResponse().getContentAsString()).doesNotContain("private-redis-fixture");
-        verify(registration, never()).register(any(), any(), any(), any());
+        verify(registration, never()).register(any(), any());
         assertFailurePreserves(result, before);
         assertOneRegisterAdmission();
     }

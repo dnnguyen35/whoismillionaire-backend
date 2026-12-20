@@ -27,10 +27,10 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 class GuestUpgradePersistenceTest extends RegistrationPersistenceSupport {
     @Autowired
-    GuestUpgradePersistenceTest(AccountRegistrationService registration, GuestUpgradeService upgrades,
+    GuestUpgradePersistenceTest(SignupCompletionService completion,
                                 PlayerRepository players, AccountRepository accounts, JdbcTemplate jdbc,
                                 PlatformTransactionManager transactions, GatedEncoder encoder) {
-        super(registration, upgrades, players, accounts, jdbc, transactions, encoder);
+        super(completion, players, accounts, jdbc, transactions, encoder);
     }
 
     @Test
@@ -39,7 +39,7 @@ class GuestUpgradePersistenceTest extends RegistrationPersistenceSupport {
         jdbc.update("UPDATE players SET nickname = 'Đã cập nhật', avatar_code = 'AVATAR_07', revision = 4, updated_at = ? WHERE id = ?",
                 NOW.minusSeconds(1), guestId);
         var before = snapshot();
-        var response = upgrades.upgrade(guestId, " UPGRADE@EXAMPLE.TEST ", PASSWORD);
+        var response = upgrade(guestId, " UPGRADE@EXAMPLE.TEST ", PASSWORD);
         assertIsolated();
         assertThat(response.playerId()).isEqualTo(guestId);
         assertThat(response.createdAt()).isEqualTo(EARLIER);
@@ -63,7 +63,7 @@ class GuestUpgradePersistenceTest extends RegistrationPersistenceSupport {
     void everyPersistedAvatarSurvivesUpgrade(AvatarCode avatar) {
         jdbc.update("UPDATE players SET avatar_code = ? WHERE id = ?", avatar.name(), guestId);
         var before = snapshot();
-        var response = upgrades.upgrade(guestId, "avatar@example.test", PASSWORD);
+        var response = upgrade(guestId, "avatar@example.test", PASSWORD);
         assertThat(response.avatarCode()).isEqualTo(avatar);
         assertStoredProfile(response);
         assertThat(playerRow(guestId).get("REVISION")).isEqualTo(1L);
@@ -73,10 +73,12 @@ class GuestUpgradePersistenceTest extends RegistrationPersistenceSupport {
     @Test
     void legacyUuidV4PlayerIsNotReplacedDuringUpgrade() {
         UUID legacy = UUID.fromString("33c3f0f0-c1e0-4b54-98ab-d96f59890898");
+        jdbc.update("DELETE FROM auth_sessions WHERE player_id = ?", guestId);
         jdbc.update("UPDATE players SET id = ? WHERE id = ?", legacy, guestId);
+        seedGuestFamily(legacy);
         guestId = legacy;
         var before = snapshot();
-        var response = upgrades.upgrade(legacy, "legacy@example.test", PASSWORD);
+        var response = upgrade(legacy, "legacy@example.test", PASSWORD);
         assertThat(response.playerId()).isEqualTo(legacy);
         assertThat(response.playerId().version()).isEqualTo(4);
         assertThat(accountId(legacy).version()).isEqualTo(7);
@@ -87,12 +89,12 @@ class GuestUpgradePersistenceTest extends RegistrationPersistenceSupport {
     void equalClockTimeWorksButFutureProfileTimeRejectsWithoutWrites() {
         jdbc.update("UPDATE players SET updated_at = ? WHERE id = ?", NOW.plusNanos(1000), guestId);
         var before = snapshot();
-        assertThatThrownBy(() -> upgrades.upgrade(guestId, "backward@example.test", PASSWORD))
+        assertThatThrownBy(() -> upgrade(guestId, "backward@example.test", PASSWORD))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(snapshot()).isEqualTo(before);
         jdbc.update("UPDATE players SET updated_at = ? WHERE id = ?", NOW, guestId);
         before = snapshot();
-        var response = upgrades.upgrade(guestId, "equal@example.test", PASSWORD);
+        var response = upgrade(guestId, "equal@example.test", PASSWORD);
         assertThat(response.updatedAt()).isEqualTo(NOW);
         assertThat(response.createdAt()).isEqualTo(EARLIER);
         assertThat(playerRow(guestId).get("REVISION")).isEqualTo(1L);
@@ -102,24 +104,24 @@ class GuestUpgradePersistenceTest extends RegistrationPersistenceSupport {
     @Test
     void rejectedIdentityMissingPlayerValidationAndDuplicatePreserveEveryRow() {
         var before = snapshot();
-        assertError(catchThrowable(() -> upgrades.upgrade(null, null, null)), ErrorCode.UNAUTHENTICATED);
-        assertError(catchThrowable(() -> upgrades.upgrade(UUID.fromString("00000000-0000-0000-0000-000000000001"),
-                "missing@example.test", PASSWORD)), ErrorCode.PLAYER_NOT_FOUND);
-        assertError(catchThrowable(() -> upgrades.upgrade(guestId, "invalid", PASSWORD)), ErrorCode.VALIDATION_ERROR);
-        assertError(catchThrowable(() -> upgrades.upgrade(guestId, " EXISTING@EXAMPLE.TEST ", PASSWORD)),
+        assertError(catchThrowable(() -> upgrade(null, null, null)), ErrorCode.UNAUTHENTICATED);
+        assertError(catchThrowable(() -> upgrade(UUID.fromString("00000000-0000-0000-0000-000000000001"),
+                "missing@example.test", PASSWORD)), ErrorCode.UNAUTHENTICATED);
+        assertError(catchThrowable(() -> upgrade(guestId, "invalid", PASSWORD)), ErrorCode.VALIDATION_ERROR);
+        assertError(catchThrowable(() -> upgrade(guestId, " EXISTING@EXAMPLE.TEST ", PASSWORD)),
                 ErrorCode.REGISTRATION_CONFLICT);
         assertThat(snapshot()).isEqualTo(before);
     }
 
     @Test
     void linkedAndRepeatedUpgradeCannotReassignAnAccount() {
-        var response = upgrades.upgrade(guestId, "first@example.test", PASSWORD);
+        var response = upgrade(guestId, "first@example.test", PASSWORD);
         var before = snapshot();
-        assertError(catchThrowable(() -> upgrades.upgrade(guestId, "second@example.test", PASSWORD)),
-                ErrorCode.PLAYER_ALREADY_REGISTERED);
+        assertError(catchThrowable(() -> upgrade(guestId, "second@example.test", PASSWORD)),
+                ErrorCode.FORBIDDEN);
         UUID existingPlayer = jdbc.queryForObject("SELECT id FROM players WHERE nickname = 'Existing account'", UUID.class);
-        assertError(catchThrowable(() -> upgrades.upgrade(existingPlayer, "other@example.test", PASSWORD)),
-                ErrorCode.PLAYER_ALREADY_REGISTERED);
+        assertError(catchThrowable(() -> upgrade(existingPlayer, "other@example.test", PASSWORD)),
+                ErrorCode.FORBIDDEN);
         assertStoredProfile(response);
         assertThat(snapshot()).isEqualTo(before);
     }
@@ -129,7 +131,7 @@ class GuestUpgradePersistenceTest extends RegistrationPersistenceSupport {
         var before = snapshot();
         jdbc.execute("ALTER TABLE players ADD CONSTRAINT test_reject_link CHECK (account_id IS NULL OR nickname <> 'Existing guest')");
         try {
-            assertThatThrownBy(() -> upgrades.upgrade(guestId, "reject@example.test", PASSWORD))
+            assertThatThrownBy(() -> upgrade(guestId, "reject@example.test", PASSWORD))
                     .isInstanceOf(DataIntegrityViolationException.class);
             assertThat(snapshot()).isEqualTo(before);
         } finally {
@@ -141,7 +143,7 @@ class GuestUpgradePersistenceTest extends RegistrationPersistenceSupport {
     void callerRollbackAfterFlushedLinkAndAccountRestoresOriginalRows() {
         var before = snapshot();
         assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
-            upgrades.upgrade(guestId, "rollback@example.test", PASSWORD);
+            upgrade(guestId, "rollback@example.test", PASSWORD);
             players.flush();
             assertThat(accountId(guestId)).isNotNull();
             assertThat(playerRow(guestId).get("REVISION")).isEqualTo(1L);
@@ -155,7 +157,7 @@ class GuestUpgradePersistenceTest extends RegistrationPersistenceSupport {
         var before = snapshot();
         jdbc.execute("ALTER TABLE accounts ADD CONSTRAINT test_reject_upgrade_account CHECK (email <> 'reject@example.test')");
         try {
-            assertThatThrownBy(() -> upgrades.upgrade(guestId, "reject@example.test", PASSWORD))
+            assertThatThrownBy(() -> upgrade(guestId, "reject@example.test", PASSWORD))
                     .isInstanceOf(DataIntegrityViolationException.class);
             assertThat(snapshot()).isEqualTo(before);
         } finally {
@@ -166,9 +168,10 @@ class GuestUpgradePersistenceTest extends RegistrationPersistenceSupport {
     @Test
     void twoGuestsCompetingForOneEmailLeaveLoserGuestUnchanged() throws Exception {
         UUID second = players.saveAndFlush(new Player("Second guest", AvatarCode.AVATAR_03, EARLIER)).getId();
+        seedGuestFamily(second);
         var before = snapshot();
-        var outcomes = race(() -> upgrades.upgrade(guestId, " RACE@EXAMPLE.TEST ", PASSWORD),
-                () -> upgrades.upgrade(second, "race@example.test", PASSWORD));
+        var outcomes = race(() -> upgrade(guestId, " RACE@EXAMPLE.TEST ", PASSWORD),
+                () -> upgrade(second, "race@example.test", PASSWORD));
         var winners = outcomes.stream().filter(PlayerProfileResponse.class::isInstance)
                 .map(PlayerProfileResponse.class::cast).toList();
         assertThat(winners).hasSize(1);
@@ -190,18 +193,18 @@ class GuestUpgradePersistenceTest extends RegistrationPersistenceSupport {
         var executor = Executors.newFixedThreadPool(2);
         try {
             var first = executor.submit(() -> transaction.execute(status -> {
-                var response = upgrades.upgrade(guestId, "winner@example.test", PASSWORD);
+                var response = upgrade(guestId, "winner@example.test", PASSWORD);
                 players.flush();
                 firstLinked.countDown();
                 awaitLatch(releaseFirst);
                 return response;
             }));
             awaitLatch(firstLinked);
-            var second = executor.submit(() -> outcome(() -> upgrades.upgrade(guestId, "loser@example.test", PASSWORD)));
+            var second = executor.submit(() -> outcome(() -> upgrade(guestId, "loser@example.test", PASSWORD)));
             awaitBlockedConnection();
             releaseFirst.countDown();
             var winner = first.get(15, TimeUnit.SECONDS);
-            assertError((Throwable) second.get(15, TimeUnit.SECONDS), ErrorCode.PLAYER_ALREADY_REGISTERED);
+            assertError((Throwable) second.get(15, TimeUnit.SECONDS), ErrorCode.FORBIDDEN);
             assertStoredProfile(winner);
             assertStoredAccount(accountId(guestId), "winner@example.test");
             assertThat(playerRow(guestId).get("REVISION")).isEqualTo(1L);
@@ -226,12 +229,12 @@ class GuestUpgradePersistenceTest extends RegistrationPersistenceSupport {
             }));
             awaitLatch(locked);
             // The real query's lock hint and test datasource lock timeout bound this wait.
-            Throwable failure = catchThrowable(() -> upgrades.upgrade(guestId, "waiter@example.test", PASSWORD));
+            Throwable failure = catchThrowable(() -> upgrade(guestId, "waiter@example.test", PASSWORD));
             assertThat(failure).isInstanceOf(org.springframework.dao.PessimisticLockingFailureException.class);
             assertThat(snapshot()).isEqualTo(before);
             release.countDown();
             holder.get(15, TimeUnit.SECONDS);
-            var response = upgrades.upgrade(guestId, "after-lock@example.test", PASSWORD);
+            var response = upgrade(guestId, "after-lock@example.test", PASSWORD);
             assertStoredProfile(response);
             assertPreservedExcept(before, Set.of(accountId(guestId)), Set.of(), Set.of(guestId));
         } finally {

@@ -1,5 +1,14 @@
 package com.whoisthegambleking.backend.service;
 
+import com.whoisthegambleking.backend.configuration.AuthProperties;
+import com.whoisthegambleking.backend.configuration.PlayerPrincipal;
+import com.whoisthegambleking.backend.configuration.RateLimitProperties;
+import com.whoisthegambleking.backend.dto.response.PlayerProfileResponse;
+import com.whoisthegambleking.backend.entity.AuthSession;
+import com.whoisthegambleking.backend.enums.PrincipalType;
+import com.whoisthegambleking.backend.repository.LoginIdentityRepository;
+import com.whoisthegambleking.backend.repository.AuthSessionRepository;
+import com.whoisthegambleking.backend.repository.RefreshTokenRepository;
 import com.whoisthegambleking.backend.entity.Account;
 import com.whoisthegambleking.backend.entity.Player;
 import com.whoisthegambleking.backend.enums.AccountRole;
@@ -12,6 +21,7 @@ import com.whoisthegambleking.backend.repository.AccountRepository;
 import com.whoisthegambleking.backend.repository.PlayerRepository;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -26,6 +36,13 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import javax.crypto.spec.SecretKeySpec;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.List;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.sql.SQLException;
@@ -40,6 +57,10 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -59,21 +80,66 @@ class GuestUpgradeServiceTest {
     @Mock private PasswordEncoder encoder;
     private final PlayerMapper mapper = Mappers.getMapper(PlayerMapper.class);
     private Player guest;
-    private GuestUpgradeService service;
+    private UpgradeFlow service;
+    private AuthSession guestFamily;
+    @Mock private LoginIdentityRepository identities;
+    @Mock private RefreshTokenRepository tokens;
+    @Mock private AuthSessionRepository families;
+    @Mock private StringRedisTemplate redis;
+    @Mock private RedisScript<List> script;
+    @Mock private ResetMailCipher cipher;
+
+    private final class UpgradeFlow {
+        private final PendingSignupService pending;
+        private final SignupCompletionService completion;
+
+        private UpgradeFlow(PendingSignupService pending, SignupCompletionService completion) {
+            this.pending = pending;
+            this.completion = completion;
+        }
+
+        PlayerProfileResponse upgrade(UUID id, String email, String password) {
+            var principal = id == null ? null : new PlayerPrincipal(id, PrincipalType.GUEST, null, guestFamily.getId(), AccountRole.PLAYER);
+            var profile = completion.guestProfile(principal);
+            var session = pending.begin(email, password, profile.nickname(), profile.avatarCode(), principal);
+            var claim = new PendingSignupService.Claim(session.cookie(), session.pending(), session.cookie());
+            return completion.complete(claim, principal, new SignupCompletionService.Outcome()).player();
+        }
+    }
 
     @BeforeEach
     void setUp() {
+        TransactionSynchronizationManager.initSynchronization();
         guest = new Player("Người chơi", AvatarCode.AVATAR_12, CREATED);
+        guestFamily = new AuthSession(guest, PrincipalType.GUEST, CREATED.minusSeconds(60), NOW.plusSeconds(3600));
+        lenient().when(families.saveAndFlush(any())).thenAnswer(call -> call.getArgument(0));
+        lenient().when(cipher.protect(anyString(), any())).thenReturn("encrypted-otp-fixture");
+        lenient().when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+                .thenAnswer(call -> List.of("OK", call.getArgument(5), ""));
         service = serviceWith(mapper, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
-    private GuestUpgradeService serviceWith(PlayerMapper selectedMapper, Clock selectedClock) {
-        return new GuestUpgradeService(players, accounts, new CredentialValidator(), encoder,
-                selectedMapper, selectedClock);
+    @AfterEach
+    void clearSynchronization() { TransactionSynchronizationManager.clearSynchronization(); }
+
+    private UpgradeFlow serviceWith(PlayerMapper selectedMapper, Clock selectedClock) {
+        var random = new SecureRandom();
+        var secrets = new RefreshCredentialService(random);
+        var pending = new PendingSignupService(redis, script,
+                new RateLimitProperties("test:upgrade", null, null, null, null, null, null, null),
+                new CredentialValidator(), new PlayerProfileValidator(), encoder, secrets, cipher,
+                JsonMapper.builder().build(), random, selectedClock, new SecretKeySpec(new byte[32], "HmacSHA256"));
+        var completion = new SignupCompletionService(accounts, players, identities, tokens, families,
+                mock(RefreshTokenIssuanceService.class), mock(AccessTokenService.class), selectedMapper, secrets,
+                new AuthProperties(Duration.ofMinutes(15), Duration.ofDays(7)), selectedClock);
+        return new UpgradeFlow(pending, completion);
     }
 
     private void findGuest() {
-        when(players.findLockedById(guest.getId())).thenReturn(Optional.of(guest));
+        guestFamily = new AuthSession(guest, PrincipalType.GUEST, CREATED.minusSeconds(60), NOW.plusSeconds(3600));
+        when(identities.lockCurrentPlayer(guest.getId())).thenReturn(Optional.of(guest));
+        lenient().when(tokens.findGuestFamilyIds(guest.getId())).thenReturn(List.of(guestFamily.getId()));
+        lenient().when(tokens.lockCurrentFamily(guestFamily.getId(), guest.getId())).thenReturn(Optional.of(guestFamily));
     }
 
     private void allowUpgrade() {
@@ -93,12 +159,15 @@ class GuestUpgradeServiceTest {
         var result = serviceWith(mapper, clock).upgrade(originalId, "  UPGRADE@EXAMPLE.TEST  ", PASSWORD);
 
         var saved = ArgumentCaptor.forClass(Account.class);
-        var order = inOrder(players, accounts, encoder);
-        order.verify(players).findLockedById(originalId);
-        order.verify(accounts).findByEmail(EMAIL);
+        var order = inOrder(identities, players, accounts, encoder);
+        order.verify(identities).lockCurrentPlayer(originalId);
         order.verify(encoder).encode(PASSWORD);
+        order.verify(accounts).findBySignupId(any());
+        order.verify(identities).lockCurrentPlayer(originalId);
+        order.verify(accounts).findByEmail(EMAIL);
         order.verify(accounts).saveAndFlush(saved.capture());
-        verify(clock).instant();
+        order.verify(players).flush();
+        verify(clock, atLeastOnce()).instant();
         verifyNoMoreInteractions(players, accounts, encoder, clock);
         var account = saved.getValue();
         assertThat(guest.getAccount()).isSameAs(account);
@@ -151,7 +220,8 @@ class GuestUpgradeServiceTest {
 
     @ParameterizedTest
     @MethodSource("invalidCredentials")
-    void invalidCredentialsDoNotLockHashWriteOrMutate(String email, String password) {
+    void invalidCredentialsDoNotHashWriteOrMutateAuthorizedGuest(String email, String password) {
+        findGuest();
         assertError(() -> service.upgrade(guest.getId(), email, password), ErrorCode.VALIDATION_ERROR);
         verifyNoInteractions(players, accounts, encoder);
         assertUnchangedGuest();
@@ -160,8 +230,8 @@ class GuestUpgradeServiceTest {
     @Test
     void missingPlayerDoesNotCreateOrClaimAnotherPlayer() {
         UUID missing = UUID.fromString("00000000-0000-0000-0000-000000000001");
-        assertError(() -> service.upgrade(missing, EMAIL, PASSWORD), ErrorCode.PLAYER_NOT_FOUND);
-        verify(players).findLockedById(missing);
+        assertError(() -> service.upgrade(missing, EMAIL, PASSWORD), ErrorCode.UNAUTHENTICATED);
+        verify(identities).lockCurrentPlayer(missing);
         verifyNoMoreInteractions(players);
         verifyNoInteractions(accounts, encoder);
         assertUnchangedGuest();
@@ -173,7 +243,7 @@ class GuestUpgradeServiceTest {
         var existing = new Account("old@example.test", "old-hash", role, CREATED);
         guest.linkAccount(existing, CREATED);
         findGuest();
-        assertError(() -> service.upgrade(guest.getId(), EMAIL, PASSWORD), ErrorCode.PLAYER_ALREADY_REGISTERED);
+        assertError(() -> service.upgrade(guest.getId(), EMAIL, PASSWORD), ErrorCode.FORBIDDEN);
         assertThat(guest.getAccount()).isSameAs(existing);
         assertThat(guest.getUpdatedAt()).isEqualTo(CREATED);
         assertThat(existing.getPasswordHash()).isEqualTo("old-hash");
@@ -186,9 +256,10 @@ class GuestUpgradeServiceTest {
         var first = service.upgrade(guest.getId(), EMAIL, PASSWORD);
         var linked = guest.getAccount();
         assertError(() -> service.upgrade(guest.getId(), "other@example.test", PASSWORD),
-                ErrorCode.PLAYER_ALREADY_REGISTERED);
+                ErrorCode.FORBIDDEN);
         assertThat(guest.getAccount()).isSameAs(linked);
         assertThat(mapper.toResponse(guest)).isEqualTo(first);
+        verify(accounts).findBySignupId(any());
         verify(accounts).findByEmail(EMAIL);
         verify(accounts).saveAndFlush(any(Account.class));
         verifyNoMoreInteractions(accounts);
@@ -197,28 +268,33 @@ class GuestUpgradeServiceTest {
     }
 
     @Test
-    void existingNormalizedEmailDoesNotChangeGuestOrHash() {
+    void existingNormalizedEmailDoesNotChangeGuestOrStoredHash() {
         findGuest();
+        when(encoder.encode(PASSWORD)).thenReturn(HASH);
         var existing = new Account(EMAIL, "existing-hash", AccountRole.ADMIN, CREATED);
         when(accounts.findByEmail(EMAIL)).thenReturn(Optional.of(existing));
         assertError(() -> service.upgrade(guest.getId(), " UPGRADE@EXAMPLE.TEST ", PASSWORD),
                 ErrorCode.REGISTRATION_CONFLICT);
         assertUnchangedGuest();
         assertThat(existing.getPasswordHash()).isEqualTo("existing-hash");
+        verify(accounts).findBySignupId(any());
         verify(accounts).findByEmail(EMAIL);
         verifyNoMoreInteractions(accounts);
-        verifyNoInteractions(encoder);
+        verify(encoder).encode(PASSWORD);
     }
 
     @Test
-    void backwardClockRejectsBeforeAccountWriteOrLink() {
+    void backwardClockRejectsLinkWithinTheCompletionTransaction() {
         findGuest();
         when(encoder.encode(PASSWORD)).thenReturn(HASH);
+        when(accounts.saveAndFlush(any())).thenAnswer(call -> call.getArgument(0));
         var earlier = serviceWith(mapper, Clock.fixed(CREATED.minusNanos(1), ZoneOffset.UTC));
         assertThatThrownBy(() -> earlier.upgrade(guest.getId(), EMAIL, PASSWORD))
                 .isInstanceOf(IllegalArgumentException.class);
         assertUnchangedGuest();
+        verify(accounts).findBySignupId(any());
         verify(accounts).findByEmail(EMAIL);
+        verify(accounts).saveAndFlush(any());
         verifyNoMoreInteractions(accounts);
     }
 
@@ -236,32 +312,36 @@ class GuestUpgradeServiceTest {
     void checksLastProfileUpdateRatherThanOnlyPlayerCreationTime() {
         findGuest();
         when(encoder.encode(PASSWORD)).thenReturn(HASH);
+        when(accounts.saveAndFlush(any())).thenAnswer(call -> call.getArgument(0));
         guest.updateProfile("Đã cập nhật", AvatarCode.AVATAR_02, NOW.plusNanos(1));
         var before = mapper.toResponse(guest);
         assertThatThrownBy(() -> service.upgrade(guest.getId(), EMAIL, PASSWORD))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(mapper.toResponse(guest)).isEqualTo(before);
         assertThat(guest.getAccount()).isNull();
+        verify(accounts).findBySignupId(any());
         verify(accounts).findByEmail(EMAIL);
+        verify(accounts).saveAndFlush(any());
         verifyNoMoreInteractions(accounts);
     }
 
     @Test
     void lockFailurePropagatesWithoutOtherWork() {
         var failure = new PessimisticLockingFailureException("test lock timeout");
-        when(players.findLockedById(guest.getId())).thenThrow(failure);
+        when(identities.lockCurrentPlayer(guest.getId())).thenThrow(failure);
         assertThatThrownBy(() -> service.upgrade(guest.getId(), EMAIL, PASSWORD)).isSameAs(failure);
         verifyNoInteractions(accounts, encoder);
         assertUnchangedGuest();
     }
 
     @Test
-    void emailLookupFailurePropagatesWithoutHashingOrMutation() {
+    void emailLookupFailureAfterPendingHashingPropagatesWithoutMutation() {
         findGuest();
+        when(encoder.encode(PASSWORD)).thenReturn(HASH);
         var failure = new IllegalStateException("lookup unavailable");
         when(accounts.findByEmail(EMAIL)).thenThrow(failure);
         assertThatThrownBy(() -> service.upgrade(guest.getId(), EMAIL, PASSWORD)).isSameAs(failure);
-        verifyNoInteractions(encoder);
+        verify(encoder).encode(PASSWORD);
         assertUnchangedGuest();
     }
 
@@ -272,8 +352,7 @@ class GuestUpgradeServiceTest {
         when(encoder.encode(PASSWORD)).thenThrow(failure);
         assertThatThrownBy(() -> service.upgrade(guest.getId(), EMAIL, PASSWORD)).isSameAs(failure);
         assertUnchangedGuest();
-        verify(accounts).findByEmail(EMAIL);
-        verifyNoMoreInteractions(accounts);
+        verifyNoInteractions(accounts);
     }
 
     @ParameterizedTest
@@ -318,7 +397,7 @@ class GuestUpgradeServiceTest {
         allowUpgrade();
         var failingMapper = mock(PlayerMapper.class);
         var failure = new IllegalStateException("mapper failed");
-        when(failingMapper.toResponse(guest)).thenThrow(failure);
+        when(failingMapper.toResponse(guest)).thenReturn(mapper.toResponse(guest)).thenThrow(failure);
         assertThatThrownBy(() -> serviceWith(failingMapper, Clock.fixed(NOW, ZoneOffset.UTC))
                 .upgrade(guest.getId(), EMAIL, PASSWORD)).isSameAs(failure);
         // This unit fixture is not a database: in-memory mutation is not rolled back.

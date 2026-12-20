@@ -20,7 +20,7 @@ import com.whoisthegambleking.backend.enums.PrincipalType;
 import com.whoisthegambleking.backend.exception.AppException;
 import com.whoisthegambleking.backend.repository.RefreshTokenRepository;
 import com.whoisthegambleking.backend.service.AccessTokenService;
-import com.whoisthegambleking.backend.service.GuestUpgradeAuthenticationService;
+import com.whoisthegambleking.backend.service.SignupOtpService;
 import com.whoisthegambleking.backend.service.RefreshCredentialService;
 import com.whoisthegambleking.backend.service.RefreshTokenIssuanceService;
 import jakarta.persistence.EntityManager;
@@ -98,7 +98,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @ActiveProfiles("test")
 @MockitoBean(types = {StringRedisTemplate.class, com.whoisthegambleking.backend.service.PasswordMailSender.class})
-@MockitoSpyBean(types = {GuestUpgradeAuthenticationService.class, RefreshTokenRepository.class, AuthCookies.class, AccessTokenService.class})
+@MockitoSpyBean(types = {SignupOtpService.class, RefreshTokenRepository.class, AuthCookies.class, AccessTokenService.class})
 class GuestUpgradeAccessIntegrationTest {
     private static final String DATABASE_URL = "jdbc:h2:mem:upgrade-http-" + UUID.randomUUID();
     private static final String PATH = "/api/auth/upgrade";
@@ -110,7 +110,7 @@ class GuestUpgradeAccessIntegrationTest {
     private final EntityManager entityManager;
     private final PlatformTransactionManager transactions;
     private final PasswordEncoder encoder;
-    private final GuestUpgradeAuthenticationService upgrade;
+    private final SignupOtpService upgrade;
     private final RefreshTokenRepository tokens;
     private final RefreshTokenIssuanceService issuance;
     private final AccessTokenService accessTokens;
@@ -138,7 +138,7 @@ class GuestUpgradeAccessIntegrationTest {
     @Autowired
     GuestUpgradeAccessIntegrationTest(MockMvc mvc, JdbcTemplate jdbc, EntityManager entityManager,
                                       PlatformTransactionManager transactions, PasswordEncoder encoder,
-                                      GuestUpgradeAuthenticationService upgrade, RefreshTokenRepository tokens,
+                                      SignupOtpService upgrade, RefreshTokenRepository tokens,
                                       RefreshTokenIssuanceService issuance, AccessTokenService accessTokens,
                                       RefreshCredentialService credentials, AuthCookies cookies, JwtDecoder decoder,
                                       StringRedisTemplate redis, RedisScript<List> script,

@@ -24,16 +24,16 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 class RegistrationPersistenceTest extends RegistrationPersistenceSupport {
     @Autowired
-    RegistrationPersistenceTest(AccountRegistrationService registration, GuestUpgradeService upgrades,
+    RegistrationPersistenceTest(SignupCompletionService completion,
                                 PlayerRepository players, AccountRepository accounts, JdbcTemplate jdbc,
                                 PlatformTransactionManager transactions, GatedEncoder encoder) {
-        super(registration, upgrades, players, accounts, jdbc, transactions, encoder);
+        super(completion, players, accounts, jdbc, transactions, encoder);
     }
 
     @Test
     void commitsCanonicalAccountAndProfileWithRealPasswordHash() {
         var before = snapshot();
-        var response = registration.register("  NEW@Example.Test  ", PASSWORD, "  Tiến\u00a0  cờ  ", null);
+        var response = register("  NEW@Example.Test  ", PASSWORD, "  Tiến\u00a0  cờ  ", null);
         assertIsolated();
         assertStoredProfile(response);
         assertStoredAccount(accountId(response.playerId()), "new@example.test");
@@ -57,7 +57,7 @@ class RegistrationPersistenceTest extends RegistrationPersistenceSupport {
     @EnumSource(AvatarCode.class)
     void commitsEveryApprovedAvatar(AvatarCode avatar) {
         var before = snapshot();
-        var response = registration.register("avatar@example.test", PASSWORD, "Người chơi", avatar);
+        var response = register("avatar@example.test", PASSWORD, "Người chơi", avatar);
         assertStoredProfile(response);
         assertThat(response.avatarCode()).isEqualTo(avatar);
         assertPreservedExcept(before, Set.of(accountId(response.playerId())), Set.of(response.playerId()), Set.of());
@@ -67,7 +67,7 @@ class RegistrationPersistenceTest extends RegistrationPersistenceSupport {
     void supportsMaximumEmailAndNormalizedVietnameseProfileStorageBounds() {
         var before = snapshot();
         String email = "a".repeat(64) + "@" + "b".repeat(63) + "." + "c".repeat(63) + "." + "d".repeat(61);
-        var response = registration.register(email, PASSWORD,
+        var response = register(email, PASSWORD,
                 java.text.Normalizer.normalize("ế".repeat(40), java.text.Normalizer.Form.NFD), null);
         assertThat(response.nickname()).isEqualTo("ế".repeat(40));
         assertStoredAccount(accountId(response.playerId()), email);
@@ -78,13 +78,13 @@ class RegistrationPersistenceTest extends RegistrationPersistenceSupport {
     @Test
     void knownDuplicateAndInvalidInputLeaveEveryTableUnchanged() {
         var before = snapshot();
-        assertError(catchThrowable(() -> registration.register(" EXISTING@EXAMPLE.TEST ", PASSWORD,
+        assertError(catchThrowable(() -> register(" EXISTING@EXAMPLE.TEST ", PASSWORD,
                 "Người chơi", null)), ErrorCode.REGISTRATION_CONFLICT);
-        assertError(catchThrowable(() -> registration.register("invalid", PASSWORD, "Người chơi", null)),
+        assertError(catchThrowable(() -> register("invalid", PASSWORD, "Người chơi", null)),
                 ErrorCode.VALIDATION_ERROR);
-        assertError(catchThrowable(() -> registration.register("new@example.test", "short", "Người chơi", null)),
+        assertError(catchThrowable(() -> register("new@example.test", "short", "Người chơi", null)),
                 ErrorCode.VALIDATION_ERROR);
-        assertError(catchThrowable(() -> registration.register("new@example.test", PASSWORD, "A", null)),
+        assertError(catchThrowable(() -> register("new@example.test", PASSWORD, "A", null)),
                 ErrorCode.VALIDATION_ERROR);
         assertThat(snapshot()).isEqualTo(before);
     }
@@ -104,7 +104,7 @@ class RegistrationPersistenceTest extends RegistrationPersistenceSupport {
         var before = snapshot();
         jdbc.execute("ALTER TABLE players ADD CONSTRAINT test_reject_registration CHECK (nickname <> 'Reject registration')");
         try {
-            assertThatThrownBy(() -> registration.register("reject@example.test", PASSWORD, "Reject registration", null))
+            assertThatThrownBy(() -> register("reject@example.test", PASSWORD, "Reject registration", null))
                     .isInstanceOf(DataIntegrityViolationException.class);
             assertThat(snapshot()).isEqualTo(before);
         } finally {
@@ -117,7 +117,7 @@ class RegistrationPersistenceTest extends RegistrationPersistenceSupport {
         var before = snapshot();
         jdbc.execute("ALTER TABLE accounts ADD CONSTRAINT test_reject_account CHECK (email <> 'reject@example.test')");
         try {
-            assertThatThrownBy(() -> registration.register("reject@example.test", PASSWORD, "Player", null))
+            assertThatThrownBy(() -> register("reject@example.test", PASSWORD, "Player", null))
                     .isInstanceOf(DataIntegrityViolationException.class);
             assertThat(snapshot()).isEqualTo(before);
         } finally {
@@ -129,7 +129,7 @@ class RegistrationPersistenceTest extends RegistrationPersistenceSupport {
     void callerFailureAfterBothWritesFlushRestoresAllRows() {
         var before = snapshot();
         assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
-            var response = registration.register("rollback@example.test", PASSWORD, "Player", null);
+            var response = register("rollback@example.test", PASSWORD, "Player", null);
             players.flush();
             assertThat(accountId(response.playerId())).isNotNull();
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM accounts WHERE email = 'rollback@example.test'",
@@ -144,7 +144,7 @@ class RegistrationPersistenceTest extends RegistrationPersistenceSupport {
         var before = snapshot();
         encoder.beforeEncode = () -> { throw new IllegalStateException("Deliberate encoding failure"); };
         try {
-            assertThatThrownBy(() -> registration.register("encode@example.test", PASSWORD, "Player", null))
+            assertThatThrownBy(() -> register("encode@example.test", PASSWORD, "Player", null))
                     .isInstanceOf(IllegalStateException.class).hasMessage("Deliberate encoding failure");
             assertThat(snapshot()).isEqualTo(before);
         } finally {
@@ -155,8 +155,8 @@ class RegistrationPersistenceTest extends RegistrationPersistenceSupport {
     @Test
     void simultaneousCanonicalEmailRegistrationsHaveOneWinnerAndNoOrphans() throws Exception {
         var before = snapshot();
-        var outcomes = race(() -> registration.register(" RACE@EXAMPLE.TEST ", PASSWORD, "First player", null),
-                () -> registration.register("race@example.test", PASSWORD, "Second player", null));
+        var outcomes = race(() -> register(" RACE@EXAMPLE.TEST ", PASSWORD, "First player", null),
+                () -> register("race@example.test", PASSWORD, "Second player", null));
         var winners = outcomes.stream().filter(PlayerProfileResponse.class::isInstance)
                 .map(PlayerProfileResponse.class::cast).toList();
         assertThat(winners).hasSize(1);
@@ -171,8 +171,8 @@ class RegistrationPersistenceTest extends RegistrationPersistenceSupport {
     @Test
     void registrationAndUpgradeShareTheSameUniqueEmailArbitration() throws Exception {
         var before = snapshot();
-        var outcomes = race(() -> registration.register("mixed@example.test", PASSWORD, "New player", null),
-                () -> upgrades.upgrade(guestId, " MIXED@EXAMPLE.TEST ", PASSWORD));
+        var outcomes = race(() -> register("mixed@example.test", PASSWORD, "New player", null),
+                () -> upgrade(guestId, " MIXED@EXAMPLE.TEST ", PASSWORD));
         var winners = outcomes.stream().filter(PlayerProfileResponse.class::isInstance)
                 .map(PlayerProfileResponse.class::cast).toList();
         assertThat(winners).hasSize(1);

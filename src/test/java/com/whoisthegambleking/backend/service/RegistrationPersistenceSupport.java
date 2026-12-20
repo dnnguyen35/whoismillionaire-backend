@@ -1,6 +1,10 @@
 package com.whoisthegambleking.backend.service;
 
 import com.github.f4b6a3.uuid.UuidCreator;
+import com.whoisthegambleking.backend.configuration.PlayerPrincipal;
+import com.whoisthegambleking.backend.entity.AuthSession;
+import com.whoisthegambleking.backend.enums.PrincipalType;
+import com.whoisthegambleking.backend.repository.AuthSessionRepository;
 import com.whoisthegambleking.backend.GamblekingBackendApplication;
 import com.whoisthegambleking.backend.dto.response.PlayerProfileResponse;
 import com.whoisthegambleking.backend.entity.Account;
@@ -16,6 +20,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -49,6 +57,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.awaitility.Awaitility.await;
 
 @SpringBootTest(classes = {GamblekingBackendApplication.class, RegistrationPersistenceSupport.Config.class})
@@ -60,10 +72,13 @@ abstract class RegistrationPersistenceSupport {
     static final Instant EARLIER = NOW.minusSeconds(3600);
     static final String PASSWORD = " Exact mật khẩu đăng ký ";
     private static final String DATABASE_URL = "jdbc:h2:mem:registration-persistence-" + UUID.randomUUID();
-    private static final List<String> TABLES = List.of("accounts", "players", "categories",
+    private static final List<String> TABLES = List.of("accounts", "players", "auth_sessions", "refresh_tokens", "categories",
             "subcategories", "questions", "question_versions", "admin_audit_logs");
-    final AccountRegistrationService registration;
-    final GuestUpgradeService upgrades;
+    final SignupCompletionService completion;
+    @Autowired private PendingSignupService pending;
+    @Autowired @Qualifier("pendingSignupScript") private RedisScript<List> signupScript;
+    @MockitoBean private StringRedisTemplate redis;
+    @Autowired private AuthSessionRepository families;
     final PlayerRepository players;
     final AccountRepository accounts;
     final JdbcTemplate jdbc;
@@ -71,11 +86,10 @@ abstract class RegistrationPersistenceSupport {
     final GatedEncoder encoder;
     UUID guestId;
 
-    RegistrationPersistenceSupport(AccountRegistrationService registration, GuestUpgradeService upgrades,
+    RegistrationPersistenceSupport(SignupCompletionService completion,
                                    PlayerRepository players, AccountRepository accounts, JdbcTemplate jdbc,
                                    PlatformTransactionManager transactions, GatedEncoder encoder) {
-        this.registration = registration;
-        this.upgrades = upgrades;
+        this.completion = completion;
         this.players = players;
         this.accounts = accounts;
         this.jdbc = jdbc;
@@ -135,15 +149,21 @@ abstract class RegistrationPersistenceSupport {
         assertIsolated();
         assertThat(accounts.count()).isZero();
         assertThat(players.count()).isZero();
-        assertThat(AopUtils.isAopProxy(registration)).isTrue();
-        assertThat(AopUtils.isAopProxy(upgrades)).isTrue();
+        assertThat(AopUtils.isAopProxy(completion)).isTrue();
     }
 
     @BeforeEach
     void seedGuardedDisposableDatabase() {
         assertIsolated();
         encoder.beforeEncode = () -> {};
-        for (String table : List.of("admin_audit_logs", "question_versions", "questions",
+        // Echo CREATE payload only. These DB tests supply a trusted claim at the
+        // completion boundary, independently of Redis's single pending-email policy.
+        when(redis.execute(eq(signupScript), anyList(), any(Object[].class)))
+                .thenAnswer(call -> {
+                    assertThat(call.<String>getArgument(2)).isEqualTo("CREATE");
+                    return List.of("OK", call.getArgument(5), "");
+                });
+        for (String table : List.of("refresh_tokens", "auth_sessions", "admin_audit_logs", "question_versions", "questions",
                 "subcategories", "categories", "players", "accounts")) {
             jdbc.update("DELETE FROM " + table);
         }
@@ -153,6 +173,7 @@ abstract class RegistrationPersistenceSupport {
         linked.linkAccount(existing, EARLIER);
         players.saveAndFlush(linked);
         guestId = players.saveAndFlush(new Player("Existing guest", AvatarCode.AVATAR_12, EARLIER)).getId();
+        seedGuestFamily(guestId);
         jdbc.update("INSERT INTO categories(code) VALUES ('F125_CATEGORY')");
         Long category = jdbc.queryForObject("SELECT id FROM categories", Long.class);
         jdbc.update("INSERT INTO subcategories(category_id,code) VALUES (?, 'F125_SUBCATEGORY')", category);
@@ -168,6 +189,31 @@ abstract class RegistrationPersistenceSupport {
                 """, UuidCreator.getTimeOrderedEpoch(EARLIER), question, category, subcategory, "a".repeat(64), EARLIER);
         jdbc.update("INSERT INTO admin_audit_logs(id,actor_id,action,target_id,summary,created_at) VALUES (?,'fixture','FIXTURE','fixture','Preserve me',?)",
                 UuidCreator.getTimeOrderedEpoch(EARLIER), EARLIER);
+    }
+
+    PlayerProfileResponse register(String email, String password, String nickname, AvatarCode avatar) {
+        var session = pending.begin(email, password, nickname, avatar, null);
+        var claim = new PendingSignupService.Claim(session.cookie(), session.pending(), session.cookie());
+        return completion.complete(claim, null, new SignupCompletionService.Outcome()).player();
+    }
+
+    void seedGuestFamily(UUID playerId) {
+        transaction.executeWithoutResult(status -> families.saveAndFlush(new AuthSession(
+                players.getReferenceById(playerId), PrincipalType.GUEST, EARLIER, NOW.plusSeconds(3600))));
+    }
+
+    PlayerProfileResponse upgrade(UUID playerId, String email, String password) {
+        PlayerPrincipal principal = null;
+        if (playerId != null) {
+            var ids = jdbc.queryForList("SELECT id FROM auth_sessions WHERE player_id = ? AND principal_type='GUEST' ORDER BY id",
+                    UUID.class, playerId);
+            var familyId = ids.isEmpty() ? UUID.fromString("00000000-0000-0000-0000-000000000001") : ids.getFirst();
+            principal = new PlayerPrincipal(playerId, PrincipalType.GUEST, null, familyId, AccountRole.PLAYER);
+        }
+        var profile = completion.guestProfile(principal);
+        var session = pending.begin(email, password, profile.nickname(), profile.avatarCode(), principal);
+        var claim = new PendingSignupService.Claim(session.cookie(), session.pending(), session.cookie());
+        return completion.complete(claim, principal, new SignupCompletionService.Outcome()).player();
     }
 
     void assertIsolated() {
@@ -222,11 +268,43 @@ abstract class RegistrationPersistenceSupport {
         var after = snapshot();
         assertThat(after.get("accounts")).hasSize(before.get("accounts").size() + addedAccounts.size());
         assertThat(after.get("players")).hasSize(before.get("players").size() + addedPlayers.size());
+        var authenticatedPlayers = new HashSet<>(addedPlayers);
+        authenticatedPlayers.addAll(changedPlayers);
+        var retiredGuests = before.get("auth_sessions").stream()
+                .filter(row -> changedPlayers.contains(row.get("PLAYER_ID")) && row.get("PRINCIPAL_TYPE").equals("GUEST"))
+                .map(row -> (UUID) row.get("ID")).collect(java.util.stream.Collectors.toSet());
+        var addedFamilies = after.get("auth_sessions").stream()
+                .filter(row -> authenticatedPlayers.contains(row.get("PLAYER_ID")) && row.get("PRINCIPAL_TYPE").equals("ACCOUNT"))
+                .map(row -> (UUID) row.get("ID")).collect(java.util.stream.Collectors.toSet());
+        var addedTokens = after.get("refresh_tokens").stream()
+                .filter(row -> addedFamilies.contains(row.get("FAMILY_ID")))
+                .map(row -> (UUID) row.get("ID")).collect(java.util.stream.Collectors.toSet());
+        assertThat(addedFamilies).hasSize(authenticatedPlayers.size());
+        assertThat(addedTokens).hasSize(authenticatedPlayers.size());
+        assertThat(after.get("auth_sessions")).hasSize(before.get("auth_sessions").size() + addedFamilies.size());
+        assertThat(after.get("refresh_tokens")).hasSize(before.get("refresh_tokens").size() + addedTokens.size());
+        after.get("auth_sessions").stream().filter(row -> addedFamilies.contains(row.get("ID")))
+                .forEach(row -> {
+                    assertThat(row.get("PRINCIPAL_TYPE")).isEqualTo("ACCOUNT");
+                    assertThat(row.get("REVOKED_AT")).isNull();
+                });
+        var excludedFamilies = new HashSet<>(addedFamilies);
+        excludedFamilies.addAll(retiredGuests);
+        for (var old : before.get("auth_sessions")) {
+            if (!retiredGuests.contains(old.get("ID"))) continue;
+            var expected = new LinkedHashMap<>(old);
+            expected.put("REVOKED_AT", java.time.OffsetDateTime.ofInstant(NOW, ZoneOffset.UTC));
+            expected.put("REVISION", ((Number) old.get("REVISION")).longValue() + 1);
+            assertThat(after.get("auth_sessions").stream().filter(row -> row.get("ID").equals(old.get("ID"))).findFirst().orElseThrow())
+                    .isEqualTo(expected);
+        }
         var excludedPlayers = new HashSet<>(addedPlayers);
         excludedPlayers.addAll(changedPlayers);
         for (String table : before.keySet()) {
             Set<UUID> excluded = table.equals("accounts") ? addedAccounts
-                    : table.equals("players") ? excludedPlayers : Set.of();
+                    : table.equals("players") ? excludedPlayers
+                    : table.equals("auth_sessions") ? excludedFamilies
+                    : table.equals("refresh_tokens") ? addedTokens : Set.of();
             assertThat(after.get(table).stream().filter(row -> excluded.isEmpty() || !excluded.contains(row.get("ID"))).toList())
                     .as("preserved %s", table)
                     .isEqualTo(before.get(table).stream().filter(row -> excluded.isEmpty() || !excluded.contains(row.get("ID"))).toList());
