@@ -78,10 +78,10 @@ class CredentialValidatorTest {
     }
 
     static Stream<String> validPasswords() {
-        return Stream.of("a".repeat(15), "a".repeat(128), "a".repeat(14) + " ",
-                " " + "a".repeat(14), "mật khẩu đủ dài và có dấu", "😀".repeat(15),
-                "😀".repeat(128), "e\u0301".repeat(15), "A" + "\u00a0".repeat(14),
-                "a".repeat(14) + "\u200D");
+        return Stream.of("a".repeat(5), "a".repeat(128), "a".repeat(4) + " ",
+                " " + "a".repeat(4), "mật khẩu đủ dài và có dấu", "😀".repeat(5),
+                "😀".repeat(128), "e\u0301".repeat(5), "A" + "\u00a0".repeat(4),
+                "a".repeat(4) + "\u200D");
     }
 
     @ParameterizedTest
@@ -91,11 +91,11 @@ class CredentialValidatorTest {
     }
 
     static Stream<String> invalidPasswords() {
-        return Arrays.asList(null, "", "a".repeat(14), "a".repeat(129), "a".repeat(257),
-                "😀".repeat(14), "😀".repeat(129), " ".repeat(15), "\u00a0".repeat(15),
-                "\u2003".repeat(15), "a".repeat(15) + "\n", "a".repeat(15) + "\t",
-                "a".repeat(15) + "\r", "a".repeat(15) + "\u0000", "a".repeat(15) + "\u007f",
-                "a".repeat(15) + "\u0085", "a".repeat(15) + "\uD800", "a".repeat(15) + "\uDC00")
+        return Arrays.asList(null, "", "a".repeat(4), "a".repeat(129), "a".repeat(257),
+                "😀".repeat(4), "😀".repeat(129), " ".repeat(5), "\u00a0".repeat(5),
+                "\u2003".repeat(5), "a".repeat(5) + "\n", "a".repeat(5) + "\t",
+                "a".repeat(5) + "\r", "a".repeat(5) + "\u0000", "a".repeat(5) + "\u007f",
+                "a".repeat(5) + "\u0085", "a".repeat(5) + "\uD800", "a".repeat(5) + "\uDC00")
                 .stream();
     }
 

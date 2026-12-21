@@ -82,7 +82,7 @@ class RegistrationPersistenceTest extends RegistrationPersistenceSupport {
                 "Người chơi", null)), ErrorCode.REGISTRATION_CONFLICT);
         assertError(catchThrowable(() -> register("invalid", PASSWORD, "Người chơi", null)),
                 ErrorCode.VALIDATION_ERROR);
-        assertError(catchThrowable(() -> register("new@example.test", "short", "Người chơi", null)),
+        assertError(catchThrowable(() -> register("new@example.test", "abcd", "Người chơi", null)),
                 ErrorCode.VALIDATION_ERROR);
         assertError(catchThrowable(() -> register("new@example.test", PASSWORD, "A", null)),
                 ErrorCode.VALIDATION_ERROR);

@@ -110,7 +110,7 @@ class OpenApiAuthenticationIntegrationTest extends AuthenticationHttpSupport {
         assertThat(login.get("email").get("description").asString()).contains("padding", "254");
         for (String name : List.of("RegistrationRequest", "GuestUpgradeRequest")) {
             var password = schemas.get(name).get("properties").get("password");
-            assertThat(password.get("minLength").asInt()).isEqualTo(15); assertThat(password.get("maxLength").asInt()).isEqualTo(128);
+            assertThat(password.get("minLength").asInt()).isEqualTo(5); assertThat(password.get("maxLength").asInt()).isEqualTo(128);
             assertThat(password.get("format").asString()).isEqualTo("password"); assertThat(password.has("example")).isFalse();
         }
         for (String name : List.of("GuestRequest", "RegistrationRequest")) {

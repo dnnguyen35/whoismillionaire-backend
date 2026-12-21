@@ -61,7 +61,7 @@ public class CredentialValidator {
             count++;
             index += Character.charCount(point);
         }
-        if (count < 15 || count > 128 || !hasNonSpace) {
+        if (count < 5 || count > 128 || !hasNonSpace) {
             throw invalidPassword();
         }
     }
@@ -84,7 +84,7 @@ public class CredentialValidator {
     }
 
     private AppException invalidPassword() {
-        return invalid("password", "Password must contain 15 to 128 Unicode code points, with no controls or malformed Unicode, and cannot be all whitespace");
+        return invalid("password", "Password must contain 5 to 128 Unicode code points, with no controls or malformed Unicode, and cannot be all whitespace");
     }
 
     private AppException invalid(String field, String message) {

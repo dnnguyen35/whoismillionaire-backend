@@ -213,7 +213,7 @@ class GuestUpgradeServiceTest {
     static Stream<Arguments> invalidCredentials() {
         return Stream.of(Arguments.of(null, PASSWORD), Arguments.of("", PASSWORD),
                 Arguments.of("invalid", PASSWORD), Arguments.of("x".repeat(513), PASSWORD),
-                Arguments.of(EMAIL, null), Arguments.of(EMAIL, "short"),
+                Arguments.of(EMAIL, null), Arguments.of(EMAIL, "abcd"),
                 Arguments.of(EMAIL, "a".repeat(129)), Arguments.of(EMAIL, "a".repeat(15) + "\n"),
                 Arguments.of(EMAIL, "a".repeat(15) + "\uD800"));
     }

@@ -104,7 +104,7 @@ class OpenApiAccountLifecycleIntegrationTest extends AuthenticationHttpSupport {
         for (String name : List.of("PasswordChangeRequest", "PasswordResetRequest")) {
             var password = schemas.get(name).get("properties").get("newPassword");
             assertThat(password.get("writeOnly").asBoolean()).isTrue();
-            assertThat(password.get("minLength").asInt()).isEqualTo(15);
+            assertThat(password.get("minLength").asInt()).isEqualTo(5);
             assertThat(password.get("maxLength").asInt()).isEqualTo(128);
             assertThat(password.get("description").asString()).contains("code points", "256 UTF-16", "never trim");
             assertThat(password.has("example")).isFalse();

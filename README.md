@@ -173,7 +173,7 @@ BOOTSTRAP_ADMIN_PASSWORD=
 BOOTSTRAP_ADMIN_NICKNAME=Administrator
 ```
 
-Fill in a valid email and password of 15–128 Unicode code points that meets the
+Fill in a valid email and password of 5–128 Unicode code points that meets the
 server policy. On startup, bootstrap creates a missing ADMIN and linked player,
 or reuses the existing linked ADMIN without changing its password/profile/lock.
 It does not promote a normal account with the same email. Valid settings are

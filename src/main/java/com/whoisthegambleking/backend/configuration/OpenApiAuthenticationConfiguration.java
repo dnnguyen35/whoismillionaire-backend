@@ -154,8 +154,8 @@ public class OpenApiAuthenticationConfiguration {
                     if (name.equals("LoginRequest")) {
                         password.setDescription("Exact password, never trimmed or normalized. Cap 256 UTF-16 units and well-formed Unicode. New-password creation minimum is not reapplied at login.");
                     } else {
-                        password.setMinLength(15); password.setMaxLength(128);
-                        password.setDescription("15 to 128 Unicode code points, raw cap 256 UTF-16 units; no controls/malformed Unicode, not all whitespace. Never trim or normalize the secret.");
+                        password.setMinLength(5); password.setMaxLength(128);
+                        password.setDescription("5 to 128 Unicode code points, raw cap 256 UTF-16 units; no controls/malformed Unicode, not all whitespace. Never trim or normalize the secret.");
                     }
                 }
                 if (schema.getProperties().containsKey("nickname")) {

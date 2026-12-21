@@ -72,7 +72,7 @@ class PasswordChangeServiceTest {
     }
 
     @Test void invalidNewPasswordAndEncodingFailureCannotPartiallyMutateState() {
-        assertThatThrownBy(() -> service.change(principal, "old", "short")).isInstanceOf(AppException.class);
+        assertThatThrownBy(() -> service.change(principal, "old", "abcd")).isInstanceOf(AppException.class);
         eligible();
         when(encoder.matches("old", "old-hash")).thenReturn(true);
         when(encoder.encode(NEW)).thenThrow(new IllegalStateException("safe-test"));

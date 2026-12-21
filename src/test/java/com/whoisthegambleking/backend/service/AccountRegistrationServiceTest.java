@@ -197,7 +197,7 @@ class AccountRegistrationServiceTest {
                 Arguments.of("not an email", PASSWORD, "Player", "email"),
                 Arguments.of("x".repeat(513), PASSWORD, "Player", "email"),
                 Arguments.of(EMAIL, null, "Player", "password"),
-                Arguments.of(EMAIL, "too short", "Player", "password"),
+                Arguments.of(EMAIL, "abcd", "Player", "password"),
                 Arguments.of(EMAIL, "a".repeat(129), "Player", "password"),
                 Arguments.of(EMAIL, "a".repeat(15) + "\n", "Player", "password"),
                 Arguments.of(EMAIL, "a".repeat(15) + "\uD800", "Player", "password"),

@@ -158,11 +158,11 @@ public class OpenApiAccountLifecycleConfiguration {
                     secret.setWriteOnly(true);
                     if (!field.equals("token")) secret.setFormat("password");
                     secret.setDescription(field.equals("newPassword")
-                            ? "15..128 Unicode code points; raw cap 256 UTF-16 units. No controls/malformed Unicode or all-whitespace password; never trim or normalize."
+                            ? "5..128 Unicode code points; raw cap 256 UTF-16 units. No controls/malformed Unicode or all-whitespace password; never trim or normalize."
                             : field.equals("currentPassword") ? "Exact existing password, cap 256 UTF-16 units. New-password creation minimum is not reapplied."
                             : "Single-use canonical unpadded Base64URL secret encoding 32 random bytes (43 characters), supplied by email. Never a database ID.");
                     // Keep the raw DTO cap: JSON Schema length counts code points, not Java UTF-16 units.
-                    if (field.equals("newPassword")) { secret.setMinLength(15); secret.setMaxLength(128); }
+                    if (field.equals("newPassword")) { secret.setMinLength(5); secret.setMaxLength(128); }
                     if (field.equals("token")) { secret.setMinLength(43); secret.setPattern("[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]"); }
                 }
             }
