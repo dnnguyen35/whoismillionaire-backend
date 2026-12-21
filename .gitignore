@@ -61,6 +61,7 @@ __pycache__/
 # Local Codex settings
 .codex/
 
-# Local agent instructions and progress
+# Local agent documents
 /AGENTS.md
 /PROGRESS.md
+/FRONTEND_HANDOFF.md
