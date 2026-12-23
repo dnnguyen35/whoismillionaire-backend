@@ -208,6 +208,33 @@ class GameExitAccessIntegrationTest extends AuthenticationHttpSupport {
         return request;
     }
 
+    @Test void firstQuestionAllowsStopOnlyAfterPresentationWithNoAnswerOrPoints() throws Exception {
+        var actor = actor("GUEST");
+        var game = create(actor, true);
+        mvc.perform(postCommand(actor, game, "open-question", UUID.randomUUID(), 1)).andExpect(status().isOk());
+        failure(mvc.perform(exit(actor, game, "stop", REQUEST)).andExpect(status().isConflict()).andReturn(),
+                "GAME_SESSION_STATE_CONFLICT");
+        mvc.perform(postCommand(actor, game, "start-answering", UUID.randomUUID(), 1)).andExpect(status().isOk());
+        var stopped = mvc.perform(exit(actor, game, "stop", REQUEST)).andExpect(status().isOk()).andReturn();
+        summary(stopped, game, true, "STOPPED", false, 0);
+        assertThat(data(stopped).get("lastAnsweredAt").isNull()).isTrue();
+        assertThat(data(mvc.perform(result(actor, game)).andExpect(status().isOk()).andReturn())).isEqualTo(data(stopped));
+    }
+
+    @Test void stopOnUnansweredThirdQuestionKeepsSecondPrizeAndReplaysWithoutAnAnswer() throws Exception {
+        var actor = actor("PLAYER");
+        var game = create(actor, false);
+        reachSecondAnswer(actor, game);
+        openAndStart(actor, game, 3);
+        var stopped = mvc.perform(exit(actor, game, "stop", REQUEST)).andExpect(status().isOk()).andReturn();
+        summary(stopped, game, false, "STOPPED", false, 300);
+        assertThat(data(stopped).get("guaranteedScore").asLong()).isEqualTo(100);
+        assertThat(data(stopped).get("questionNumber").asInt()).isEqualTo(3);
+        assertThat(data(mvc.perform(exit(actor, game, "stop", REQUEST)).andExpect(status().isOk()).andReturn())).isEqualTo(data(stopped));
+        assertThat(data(mvc.perform(result(actor, game)).andExpect(status().isOk()).andReturn())).isEqualTo(data(stopped));
+        failure(mvc.perform(answerResult(actor, game, 3)).andExpect(status().isNotFound()).andReturn(), "GAME_ANSWER_NOT_FOUND");
+    }
+
     @ParameterizedTest @ValueSource(booleans = {true, false})
     void stopReturnsCurrentTotalAndReplaysOriginalResultAfterAnotherRunStarts(boolean timed) throws Exception {
         var actor = actor(timed ? "GUEST" : "PLAYER"); UUID game = create(actor, timed);

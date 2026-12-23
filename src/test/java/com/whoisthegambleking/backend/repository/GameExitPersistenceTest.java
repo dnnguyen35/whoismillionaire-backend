@@ -245,11 +245,12 @@ class GameExitPersistenceTest extends AuthenticationHttpSupport {
         assertThat(fresh).isEqualTo(old);
     }
 
-    @Test void laterUntimedQuestionExitPreservesPreviousAnswerAndNeverCreatesADeadline() {
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void laterUntimedQuestionExitPreservesPreviousAnswerAndNeverCreatesADeadline(boolean stop) {
         UUID id = between(false);
         activate(id, false, 3, NOW.plusSeconds(11));
         var before = snapshot(); UUID request = new UUID(0, 40);
-        finish(id, false, NOW.plusSeconds(172800), request);
+        finish(id, stop, NOW.plusSeconds(172800), request);
         new TransactionTemplate(transactions).executeWithoutResult(tx -> {
             var receipt = commands.findBySessionIdAndRequestId(id, request).orElseThrow();
             assertThat(receipt.getQuestionNumber()).isEqualTo(3);
@@ -257,7 +258,7 @@ class GameExitPersistenceTest extends AuthenticationHttpSupport {
             assertThat(receipt.getLastAnsweredAt()).isEqualTo(NOW.plusSeconds(10));
             assertThat(receipt.getAnswerStartedAt()).isEqualTo(NOW.plusSeconds(13));
             assertThat(receipt.getExpiresAt()).isNull(); assertThat(receipt.getInactivityExpiresAt()).isNull();
-            assertThat(receipt.getScore()).isEqualTo(100);
+            assertThat(receipt.getScore()).isEqualTo(stop ? 300 : 100);
         });
         assertThat(snapshot().get("GAME_ANSWERS")).isEqualTo(before.get("GAME_ANSWERS"));
     }

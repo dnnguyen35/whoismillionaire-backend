@@ -40,7 +40,7 @@ public class OpenApiGameplayConfiguration {
                 case "startAnswering" -> "Start answering the presented question";
                 case "answer" -> "Submit one final answer";
                 case "answerResult" -> "Read an owned final answer and explanation";
-                case "stop" -> "Stop between questions and keep the reached score";
+                case "stop" -> "Stop and keep the reached score";
                 case "abandon" -> "Abandon an active run for the guaranteed score";
                 case "result" -> "Read the owned terminal session result";
                 default -> throw new IllegalStateException("Gameplay handler needs documentation");
@@ -80,9 +80,9 @@ public class OpenApiGameplayConfiguration {
                         + "Reconciles due lifecycle transitions before lookup; GAME_ANSWER_NOT_FOUND returns 404 without revealing an unanswered/future answer "
                         + "and rolls back reconciliation when no requested answer exists. TIMEOUT has selectedOption:null; "
                         + "answeredAt is the effective deadline and may precede the processing time. Historical answer phase/score are the saved answer snapshot.";
-                case "stop" -> "Allowed only in BETWEEN_QUESTIONS before inactivity expiry, after reconciliation. "
+                case "stop" -> "Allowed after reconciliation in QUESTION_ACTIVE before any answer deadline or BETWEEN_QUESTIONS before inactivity expiry. "
                         + "Finishes STOPPED, pays the reached score, preserves guaranteedScore, releases the active run and never awards a win. "
-                        + "CREATED/PRESENTING/QUESTION_ACTIVE/FINISHED conflict; use abandon for an unanswered active run.";
+                        + "No answer is recorded. Stopping before the first answer pays zero. CREATED/PRESENTING/FINISHED conflict.";
                 case "abandon" -> "Available in any still-active phase after reconciliation, including CREATED and an indefinitely waiting untimed question. "
                         + "Finishes ABANDONED, pays only the reached guaranteedScore, releases the active run and never awards a win. "
                         + "A run already finished by answer, timeout or inactivity conflicts. No answer or explanation is revealed by this response.";
@@ -153,7 +153,7 @@ public class OpenApiGameplayConfiguration {
                         + "Never substitutes today's activation. Does not reconcile the game or change its timing. ")
                     + "Rules include ladder totals, safety milestones, timer defaults/durations, payout bases and four once-per-run lifelines. "
                     + "LEVEL_TOTAL replaces the score with the reached level (never sums levels); guarantees require a correct answer at that milestone. "
-                    + "STOPPED keeps CURRENT_SCORE only between questions; wrong answer, TIMEOUT, ABANDONED and INACTIVITY pay GUARANTEED_SCORE. "
+                    + "STOPPED keeps CURRENT_SCORE on an unanswered active question or between questions; wrong answer, TIMEOUT, ABANDONED and INACTIVITY pay GUARANTEED_SCORE. "
                     + "Only a correct final answer wins. Deadline extensions (phone30/expert60 seconds) apply only to timed games. "
                     + "Requires guest/account Bearer, current persisted identity, active linked account and active owned authentication family. "
                     + "Foreign/missing session IDs return GAME_SESSION_NOT_FOUND. No refresh cookie or CSRF is required. "
@@ -242,7 +242,7 @@ public class OpenApiGameplayConfiguration {
             answer.getProperties().get("phase").setDescription("Saved resulting phase at finalization, not necessarily the current session phase on later retrieval.");
             Schema<?> result = schemas.get("GameSessionResultResponse");
             nullable(result, "questionNumber", "Null when abandoned before opening question 1; otherwise the last opened question number.");
-            nullable(result, "lastAnsweredAt", "Null if no answer has finalized, including abandonment before answering.");
+            nullable(result, "lastAnsweredAt", "Null if no answer has finalized, including a stop or abandonment before answering.");
             result.getProperties().get("score").setDescription("Terminal payout: reached score for STOPPED/WON; reached guarantee for LOST/INACTIVITY/ABANDONED.");
             result.getProperties().get("won").setDescription("True only for WON, never for voluntary stop or abandonment.");
         };

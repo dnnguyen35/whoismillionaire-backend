@@ -90,14 +90,23 @@ class GameStoppingServiceTest {
                 .isEqualTo(new GameStoppingService.Result(300, 100, end.minusNanos(1000)));
     }
 
-    @ParameterizedTest @EnumSource(value = GameSessionPhase.class, names = "BETWEEN_QUESTIONS", mode = EnumSource.Mode.EXCLUDE)
+    @Test void activeStopKeepsEarnedScoreUntilTheExactAnswerDeadline() {
+        var game = between(true);
+        var deadline = NOW.plusSeconds(42);
+        game.present(3, NOW.plusSeconds(11), NOW.plusSeconds(21));
+        game.startAnswering(NOW.plusSeconds(12), deadline);
+        var before = deadline.minusNanos(1000);
+        assertThat(calculate(game, before)).isEqualTo(new GameStoppingService.Result(300, 100, before));
+        error(game, deadline, ErrorCode.GAME_SESSION_STATE_CONFLICT);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = GameSessionPhase.class, names = {"BETWEEN_QUESTIONS", "QUESTION_ACTIVE"}, mode = EnumSource.Mode.EXCLUDE)
     void otherPhasesCannotStopOrChangeAnExistingResult(GameSessionPhase phase) {
         var game = created(true);
         if (phase != GameSessionPhase.CREATED) game.present(1, NOW, NOW.plusSeconds(10));
-        if (phase == GameSessionPhase.QUESTION_ACTIVE || phase == GameSessionPhase.FINISHED) {
-            game.startAnswering(NOW.plusSeconds(1), NOW.plusSeconds(31));
-        }
         if (phase == GameSessionPhase.FINISHED) {
+            game.startAnswering(NOW.plusSeconds(1), NOW.plusSeconds(31));
             game.applyAnswer(new GameAnswer(game, "B", "A", GameAnswerOutcome.WRONG, 0, 0, false, NOW.plusSeconds(2)));
         }
         assertThat(game.getPhase()).isEqualTo(phase);

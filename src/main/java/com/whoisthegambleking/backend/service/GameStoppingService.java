@@ -17,13 +17,15 @@ public class GameStoppingService {
 
     public Result calculate(GameSession game, Instant now) {
         if (game == null || now == null) throw new AppException(ErrorCode.INTERNAL_ERROR);
-        if (game.getPhase() != GameSessionPhase.BETWEEN_QUESTIONS || game.getActivePlayerId() == null) {
+        if (!game.getPhase().allowsStop() || game.getActivePlayerId() == null) {
             throw new AppException(ErrorCode.GAME_SESSION_STATE_CONFLICT);
         }
         var event = timing.decide(game, now);
-        var expectedDeadline = game.getLastAnsweredAt().plusSeconds(game.getRuleSet().getInactivitySeconds());
-        if (!expectedDeadline.equals(game.getInactivityExpiresAt())) {
-            throw new AppException(ErrorCode.INTERNAL_ERROR);
+        if (game.getPhase() == GameSessionPhase.BETWEEN_QUESTIONS) {
+            var expectedDeadline = game.getLastAnsweredAt().plusSeconds(game.getRuleSet().getInactivitySeconds());
+            if (!expectedDeadline.equals(game.getInactivityExpiresAt())) {
+                throw new AppException(ErrorCode.INTERNAL_ERROR);
+            }
         }
         if (event.action() != GameTimingService.Action.NONE) {
             throw new AppException(ErrorCode.GAME_SESSION_STATE_CONFLICT);

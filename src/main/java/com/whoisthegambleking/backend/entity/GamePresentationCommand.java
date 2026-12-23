@@ -144,7 +144,7 @@ public class GamePresentationCommand {
         if (game.getPhase() != GameSessionPhase.FINISHED || game.getActivePlayerId() != null
                 || (game.getResult() != GameSessionResult.STOPPED && game.getResult() != GameSessionResult.ABANDONED)
                 || fromPhase == null || fromPhase == GameSessionPhase.FINISHED
-                || (game.getResult() == GameSessionResult.STOPPED && fromPhase != GameSessionPhase.BETWEEN_QUESTIONS)) {
+                || (game.getResult() == GameSessionResult.STOPPED && !fromPhase.allowsStop())) {
             throw new IllegalArgumentException("Exit receipt must describe a completed voluntary exit and its prior phase");
         }
         var action = game.getResult() == GameSessionResult.STOPPED ? GamePresentationAction.STOP : GamePresentationAction.ABANDON;

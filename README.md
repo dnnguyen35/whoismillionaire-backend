@@ -255,7 +255,9 @@ for each action: `correctAnswer: LEVEL_TOTAL`, `stop: CURRENT_SCORE`, and
 `wrongAnswer`, `timeout`, `abandon`, `inactivity: GUARANTEED_SCORE`. Level totals
 replace the reached score; they are never added together. A guarantee is earned
 only by correctly answering its milestone. Only a correct final answer wins.
-Stop is allowed between questions; abandon releases any active run at its guarantee.
+Stop keeps the earned score between questions or while an active question is unanswered.
+It records no answer and pays zero before the first answer. Presentation must have ended
+and any applicable deadline must still be open. Abandon releases any active run at its guarantee.
 
 The `lifelines` definitions contain `type`, `maxUses` (1 per run),
 `unlockQuestionNumber`, `timedExtensionSeconds` and `advisorCount`. The four types

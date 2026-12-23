@@ -204,8 +204,8 @@ public class GameSession {
 
     // Caller authorizes, locks and applies the stop/abandon policy after reconciling due lifecycle events.
     public void finishStopped(Instant now) {
-        if (phase != GameSessionPhase.BETWEEN_QUESTIONS) {
-            throw new IllegalStateException("Only a game between questions can stop");
+        if (!phase.allowsStop()) {
+            throw new IllegalStateException("Cannot stop in this phase");
         }
         finishExit(GameSessionResult.STOPPED, now);
     }

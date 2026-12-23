@@ -5,5 +5,9 @@ public enum GameSessionPhase {
     PRESENTING,
     QUESTION_ACTIVE,
     BETWEEN_QUESTIONS,
-    FINISHED
+    FINISHED;
+
+    public boolean allowsStop() {
+        return this == QUESTION_ACTIVE || this == BETWEEN_QUESTIONS;
+    }
 }

@@ -192,7 +192,7 @@ class GameExitServiceTest {
         verifyNoInteractions(identities, families, credentials, games, reconciliation);
     }
 
-    @Test void stopOutsideBetweenQuestionsAndBackwardClockRejectWithoutMutation() {
+    @Test void stopBeforeFirstPresentationAndBackwardClockRejectWithoutMutation() {
         error(() -> service(NOW).stop(principal, game.getId(), request), ErrorCode.GAME_SESSION_STATE_CONFLICT);
         ReflectionTestUtils.setField(game, "createdAt", NOW.plusSeconds(1));
         error(() -> service(NOW).abandon(principal, game.getId(), request), ErrorCode.INTERNAL_ERROR);
