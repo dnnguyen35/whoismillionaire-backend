@@ -104,8 +104,10 @@ BuildKit keeps the Maven cache outside the runtime image.
 | PostgreSQL | Compose network only | `postgres-data` volume |
 | Redis | Compose network only | `redis-data` volume, AOF enabled |
 
-Wait for all four services to be healthy. Startup applies Flyway migrations and
-validates the schema; it does not import questions or create game rules.
+Wait for all four services to be healthy. Startup applies Flyway migrations,
+validates the schema and provisions/selects the fixed 15-question CHALLENGE rule.
+Restarts reuse the same immutable rule; existing games retain their saved rules.
+Startup does not import questions or create advisor content.
 Administrator creation happens only when explicitly enabled.
 
 Useful commands:
@@ -209,49 +211,79 @@ then be set to `ACTIVE` after review, or `DISABLED` to withdraw it.
 
 ### Game rules
 
+Startup automatically selects the fixed rule, with safety milestones at questions
+5 and 10 and this virtual-point ladder: 200, 400, 600, 1000, 2000, 3000, 6000,
+10000, 14000, 22000, 30000, 40000, 60000, 85000, 150000. Each difficulty tier has
+five questions; timed answers allow 30/45/60 seconds. Untimed is the default.
+No manual creation or activation is needed. Admin rule creation/activation are
+disabled: eligible requests return HTTP 409 with `GAME_RULE_MUTATION_DISABLED`
+and do not change the database. Authentication and strict request validation still
+apply. Admin can read current and historical rule versions:
+
 | Operation | Endpoint |
 | --- | --- |
-| Create an immutable version | `POST /api/admin/game-rules` |
 | List versions | `GET /api/admin/game-rules` |
 | Read a version | `GET /api/admin/game-rules/{ruleSetId}` |
 | Read the active pointer/revision | `GET /api/admin/game-rules/activations/CHALLENGE` |
-| Activate a version | `PUT /api/admin/game-rules/activations/CHALLENGE` |
+| Disabled creation (409) | `POST /api/admin/game-rules` |
+| Disabled activation (409) | `PUT /api/admin/game-rules/activations/CHALLENGE` |
 
-A rule defines tier quotas, total score at each question, guaranteed milestones
-and timing. Scores increase by level; they are totals, not amounts to add.
-For example, three questions with totals 100, 200 and 500 are configured as:
+Scores are the total reached at each question, not amounts to add. Safety levels
+are 2000 at question 5 and 22000 at question 10. New games use the fixed rule;
+existing games and command replay retain their saved rule and timing. In fixed-rule games, ASK_EXPERTS
+unlocks from question 6 after correctly answering question 5. Earlier first use
+returns HTTP 409 with `GAME_LIFELINE_LOCKED`, without consuming the lifeline or
+extending time. Legacy rules and accepted command replays keep their behavior.
 
-```json
-{
-  "tiers": [
-    {"questionCount": 1, "answerSeconds": 30},
-    {"questionCount": 1, "answerSeconds": 45},
-    {"questionCount": 1, "answerSeconds": 60}
-  ],
-  "levels": [
-    {"score": 100, "guaranteed": false},
-    {"score": 200, "guaranteed": true},
-    {"score": 500, "guaranteed": false}
-  ],
-  "presentationSeconds": 10,
-  "inactivitySeconds": 86400,
-  "timedAllowed": true,
-  "untimedAllowed": true,
-  "defaultTimerEnabled": false,
-  "maxPerSubcategory": 2
-}
-```
+Players (guest or account Bearer) can read rules without admin access:
 
-This is an illustrative three-question rule, not an official/default prize ladder.
-Tier entries correspond to tiers 1, 2 and 3; their quotas must sum to the number
-of levels. Create your intended question count, score ladder and guarantees.
-New setup guidance defaults to untimed play.
+| Purpose | Endpoint | `data` |
+| --- | --- | --- |
+| Before creating a game | `GET /api/game-rules/current` | `PlayerGameRulesResponse` |
+| Read the original rules of an owned game | `GET /api/game-sessions/{sessionId}/rules` | `PlayerGameRulesResponse` |
+| Reload owned lifeline state | `GET /api/game-sessions/{sessionId}/lifelines` | `GameLifelineAvailabilityResponse` |
 
-Creation returns `ruleSetId` and does not activate it. Read the activation pointer,
-then PUT `ruleSetId` and its current `expectedRevision`. If another activation
-changes the revision, the API returns 409; read again before retrying.
-New games use the active version; existing games retain their saved rule and
-timing. Change a default by creating/activating a new version, not editing old data.
+All three return `ApiResponse<T>`, HTTP 200 and `Cache-Control: no-store`.
+They require a current persisted identity, active authentication family and an
+active account when linked. Foreign and missing game IDs both return 404
+`GAME_SESSION_NOT_FOUND`. No refresh cookie or CSRF is needed for these GETs.
+
+`PlayerGameRulesResponse.rules` contains `ruleSetId`, `questionCount`, `tiers`,
+`levels` (`questionNumber`, `score`, `guaranteed`), presentation/inactivity seconds,
+allowed timing options and `defaultTimerEnabled`. `payouts` gives the score basis
+for each action: `correctAnswer: LEVEL_TOTAL`, `stop: CURRENT_SCORE`, and
+`wrongAnswer`, `timeout`, `abandon`, `inactivity: GUARANTEED_SCORE`. Level totals
+replace the reached score; they are never added together. A guarantee is earned
+only by correctly answering its milestone. Only a correct final answer wins.
+Stop is allowed between questions; abandon releases any active run at its guarantee.
+
+The `lifelines` definitions contain `type`, `maxUses` (1 per run),
+`unlockQuestionNumber`, `timedExtensionSeconds` and `advisorCount`. The four types
+are `FIFTY_FIFTY`, `ASK_AUDIENCE`, `PHONE_A_FRIEND`, `ASK_EXPERTS`. Phone chooses one
+advisor; experts choose three distinct advisors, all selected by the backend.
+Phone adds 30 seconds and experts add 60 seconds on successful first use in timed
+play only; neither creates a deadline in untimed play. Legacy rules unlock experts
+from question 1; fixed rules use question 6. Preview is not a reservation: after
+creation, use the returned session's rule endpoint and correlate `rules.ruleSetId`
+with the saved game. Completed games retain their original rules too.
+
+The lifeline-state endpoint returns `sessionId`, `ruleSetId`, `timerEnabled`,
+`phase`, nullable `questionNumber`/`expiresAt`, `serverTime` and four `lifelines`.
+Match items by `type`. Each item has `used` (per run), `unlocked`, `eligible` and
+`unlockQuestionNumber`. Fixed-rule experts become `unlocked:true` immediately
+after the fifth correct answer; `eligible:true` additionally requires an unused
+lifeline and the `QUESTION_ACTIVE` phase. Eligibility covers game state, not
+approved-content availability: phone/experts can still return
+`GAME_LIFELINE_CONTENT_UNAVAILABLE` on first use without consuming the lifeline.
+GET never selects or rerolls advice. Existing POST receipts remain unchanged;
+use `current-question` for previously persisted outcomes, and this GET for current
+eligibility. Neither rules nor eligibility reveals questions, answers or advice.
+
+Lifeline reload reconciles due presentation, timed timeout and between-question
+inactivity just like `current-question`. At exactly a timed `expiresAt`, the run
+is finished and all lifelines are ineligible. Untimed `QUESTION_ACTIVE` keeps
+`expiresAt:null` and does not expire through inactivity; explicit abandon releases
+it. Reload preserves used flags and never extends or restarts deadlines.
 
 Games also need enough ACTIVE questions to satisfy tier quotas, distinct concepts
 and the subcategory cap. Advisor/audio content has separate approval requirements;

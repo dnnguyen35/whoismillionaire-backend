@@ -9,6 +9,8 @@ import java.time.ZoneOffset;
 import static org.mockito.Mockito.when;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.convention.TestBean;
+import static org.mockito.Mockito.mock;
 
 /** Dedicated reusable audio context: real H2/auth, mocked storage, no SDK/cloud calls. */
 @SpringBootTest(properties = {
@@ -19,8 +21,16 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @MockitoBean(types = R2AudioStorage.class)
 public abstract class AudioAdministrationSupport extends AuthenticationHttpSupport {
     @Autowired protected R2AudioStorage audioStorage;
-    @MockitoBean(name = "groupClock") protected Clock audioClock;
+    @TestBean(name = "groupClock", methodName = "initialAudioClock") protected Clock audioClock;
     protected Instant audioNow = NOW;
+
+    // Startup runners need a valid time before per-test stubbing begins.
+    static Clock initialAudioClock() {
+        var clock = mock(Clock.class);
+        when(clock.instant()).thenReturn(NOW);
+        when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+        return clock;
+    }
 
     @BeforeEach void controlledAudioClock() {
         audioNow = NOW;

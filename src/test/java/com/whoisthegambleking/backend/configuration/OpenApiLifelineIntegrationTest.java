@@ -219,6 +219,14 @@ class OpenApiLifelineIntegrationTest extends AudioAdministrationSupport {
                 assertThat(op.get("description").asString()).contains("Authorize before replay", "exactly expiresAt", "original persisted outcome");
                 assertThat(op.get("responses").get("409").get("x-error-codes")).extracting(JsonNode::asString)
                         .contains("REQUEST_ID_CONFLICT", "GAME_LIFELINE_ALREADY_USED", "GAME_ANSWER_EXPIRED");
+                if (route.equals("ask-experts")) {
+                    assertThat(op.get("responses").get("409").get("x-error-codes"))
+                            .extracting(JsonNode::asString).contains("GAME_LIFELINE_LOCKED");
+                    assertThat(op.get("description").asString()).contains("question 6", "question 5", "Legacy", "accepted receipts replay");
+                } else {
+                    assertThat(op.get("responses").get("409").get("x-error-codes"))
+                            .extracting(JsonNode::asString).doesNotContain("GAME_LIFELINE_LOCKED");
+                }
             }
             for (String code : op.get("responses").propertyNames()) assertThat(op.get("responses").get(code).get("headers").propertyNames())
                     .containsExactlyInAnyOrder("X-Request-ID", "Cache-Control");

@@ -45,9 +45,11 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mapstruct.factory.Mappers;
 import org.mockito.ArgumentCaptor;
@@ -130,6 +132,57 @@ class ExpertPanelServiceTest {
     }
 
     private ExpertPanelService service(Instant now) { return service(Clock.fixed(now, ZoneOffset.UTC)); }
+
+    private void fixedActive(boolean timed, int number) {
+        var scores = List.of(200L, 400L, 600L, 1000L, 2000L, 3000L, 6000L, 10000L,
+                14000L, 22000L, 30000L, 40000L, 60000L, 85000L, 150000L);
+        var definition = new GameRuleRequest(List.of(new GameRuleRequest.Tier(5, 30),
+                new GameRuleRequest.Tier(5, 45), new GameRuleRequest.Tier(5, 60)),
+                IntStream.rangeClosed(1, 15).mapToObj(index ->
+                        new GameRuleRequest.Level(scores.get(index - 1), index == 5 || index == 10)).toList(),
+                10, 86400, true, true, false);
+        var rules = new GameRuleSet(definition, NOW, FixedChallengeRuleService.SYSTEM_KEY);
+        var selected = IntStream.rangeClosed(1, 15).mapToObj(index -> {
+            int tier = (index - 1) / 5 + 1;
+            return new QuestionSelectionCandidate(index, index == number ? version : new UUID(1, index),
+                    tier, (tier - 1) * 3 + 1, index, "fixed." + index);
+        }).toList();
+        game = new GameSession(player, rules, timed, new UUID(0, 1), selected, NOW);
+        // Arrange the saved active question; HTTP tests cover actual sequential progression.
+        game.present(number, NOW, NOW.plusSeconds(10));
+        game.startAnswering(NOW, timed ? NOW.plusSeconds(30) : null);
+        when(games.lockCurrentByIdAndPlayerId(game.getId(), player.getId())).thenReturn(Optional.of(game));
+    }
+
+    @ParameterizedTest @CsvSource({"1,true", "5,true", "5,false"})
+    void fixedRuleRejectsEarlyUseBeforeAnyContentDrawOrDeadlineExtension(int number, boolean timed) {
+        fixedActive(timed, number);
+        var deadline = game.getExpiresAt();
+        error(() -> service(NOW.plusSeconds(5)).use(principal, game.getId(), request, number), ErrorCode.GAME_LIFELINE_LOCKED);
+        assertThat(game.getExpiresAt()).isEqualTo(deadline);
+        assertThat(game.getPhase()).isEqualTo(GameSessionPhase.QUESTION_ACTIVE);
+        assertThat(game.getCurrentQuestionNumber()).isEqualTo(number);
+        verifyNoInteractions(selection, options, responses, advisors, fifties);
+        verify(games, never()).findCurrentAnswerKeyByIdAndPlayerId(any(), any());
+    }
+
+    @Test
+    void acceptedEarlyFixedRuleReceiptStillReplaysBeforeTheNewUnlockCheck() {
+        fixedActive(true, 1);
+        var use = new GameExpertPanelUse(game, version, panel(), NOW.plusSeconds(3));
+        game.extendExpertPanelDeadline();
+        var receipt = GamePresentationCommand.expertPanel(game, request, use);
+        when(commands.findBySessionIdAndRequestId(game.getId(), request)).thenReturn(Optional.of(receipt));
+        when(uses.findBySessionIdAndPlayerId(game.getId(), player.getId())).thenReturn(Optional.of(use));
+        when(responses.findById(any())).thenAnswer(invocation -> panel().stream()
+                .filter(response -> response.getId().equals(invocation.getArgument(0))).findFirst());
+        var result = service(NOW.plusSeconds(5)).use(principal, game.getId(), request, 1);
+        assertThat(result).isEqualTo(mapper.toResponse(use, panel(), receipt));
+        assertThat(game.getExpiresAt()).isEqualTo(NOW.plusSeconds(90));
+        verifyNoInteractions(selection, options, advisors, fifties);
+        verify(uses, never()).insert(any());
+        verify(commands, never()).insert(any());
+    }
 
     private ExpertPanelService service(Clock clock) {
         var reconciliation = new GameReconciliationService(mock(LoginIdentityRepository.class), games, answers,

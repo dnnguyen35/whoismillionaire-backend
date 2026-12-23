@@ -103,6 +103,10 @@ public class ExpertPanelService {
         if (uses.findBySessionIdAndPlayerId(sessionId, principal.playerId()).isPresent()) {
             throw new AppException(ErrorCode.GAME_LIFELINE_ALREADY_USED);
         }
+        if (FixedChallengeRuleService.SYSTEM_KEY.equals(game.getRuleSet().getSystemKey())
+                && number < FixedChallengeRuleService.EXPERT_PANEL_UNLOCK_QUESTION) {
+            throw new AppException(ErrorCode.GAME_LIFELINE_LOCKED);
+        }
         if (commands.findLatestRecordedAtBySessionId(sessionId).filter(time -> owned.now().isBefore(time)).isPresent()) {
             throw new AppException(ErrorCode.INTERNAL_ERROR);
         }

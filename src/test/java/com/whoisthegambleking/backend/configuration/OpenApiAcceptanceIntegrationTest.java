@@ -55,7 +55,7 @@ class OpenApiAcceptanceIntegrationTest extends AuthenticationHttpSupport {
                 assertThat(runtime.add(method.name() + " " + path)).as(method + " " + path).isTrue();
             }
         }
-        assertThat(controllers).hasSize(27); assertThat(runtime).hasSize(81).containsExactlyInAnyOrderElementsOf(operations.keySet());
+        assertThat(controllers).hasSize(28); assertThat(runtime).hasSize(84).containsExactlyInAnyOrderElementsOf(operations.keySet());
         var identities = new TreeSet<String>(); var ids = new HashSet<String>(); var declaredTags = new HashSet<String>();
         for (var tag : spec.get("tags")) declaredTags.add(tag.get("name").asString());
         operations.forEach((route, operation) -> {
@@ -210,12 +210,15 @@ class OpenApiAcceptanceIntegrationTest extends AuthenticationHttpSupport {
             GET /api/auth/register registration_resume
             GET /api/auth/sessions sessionManagement_list
             GET /api/auth/upgrade guestUpgrade_resume
+            GET /api/game-rules/current playerGameRule_currentRules
             GET /api/game-sessions/history gameHistory_list
             GET /api/game-sessions/{sessionId}/answers/{questionNumber} gameSession_answerResult
             GET /api/game-sessions/{sessionId}/current-question gameSession_currentQuestion
+            GET /api/game-sessions/{sessionId}/lifelines playerGameRule_lifelines
             GET /api/game-sessions/{sessionId}/lifelines/ask-experts/audio/{questionNumber}/{position} expertPanel_audio
             GET /api/game-sessions/{sessionId}/lifelines/phone-a-friend/audio/{questionNumber} phoneFriend_audio
             GET /api/game-sessions/{sessionId}/result gameSession_result
+            GET /api/game-sessions/{sessionId}/rules playerGameRule_sessionRules
             GET /api/leaderboard leaderboard_list
             GET /api/players/me playerProfile_get
             GET /api/players/me/achievements playerAchievement_summary

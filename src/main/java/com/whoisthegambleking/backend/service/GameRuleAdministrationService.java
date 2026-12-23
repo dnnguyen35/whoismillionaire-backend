@@ -6,7 +6,6 @@ import com.whoisthegambleking.backend.dto.response.GameRuleActivationResponse;
 import com.whoisthegambleking.backend.dto.response.GameRuleResponse;
 import com.whoisthegambleking.backend.dto.response.GameRuleSummaryResponse;
 import com.whoisthegambleking.backend.dto.response.PageResponse;
-import com.whoisthegambleking.backend.entity.AdminAuditLog;
 import com.whoisthegambleking.backend.enums.AccountRole;
 import com.whoisthegambleking.backend.enums.AccountStatus;
 import com.whoisthegambleking.backend.enums.ErrorCode;
@@ -15,7 +14,6 @@ import com.whoisthegambleking.backend.enums.PrincipalType;
 import com.whoisthegambleking.backend.exception.AppException;
 import com.whoisthegambleking.backend.mapper.GameRuleActivationMapper;
 import com.whoisthegambleking.backend.mapper.GameRuleMapper;
-import com.whoisthegambleking.backend.repository.AdminAuditLogRepository;
 import com.whoisthegambleking.backend.repository.LoginIdentityRepository;
 import com.whoisthegambleking.backend.repository.GameRuleActivationRepository;
 import com.whoisthegambleking.backend.repository.GameRuleRepository;
@@ -30,8 +28,6 @@ import java.util.UUID;
 public class GameRuleAdministrationService {
     private final LoginIdentityRepository identities;
     private final RefreshTokenRepository sessions;
-    private final GameRuleVersionService versions;
-    private final AdminAuditLogRepository audits;
     private final Clock clock;
     private final GameRuleActivationRepository activations;
     private final GameRuleRepository rules;
@@ -39,13 +35,11 @@ public class GameRuleAdministrationService {
     private final GameRuleMapper ruleMapper;
 
     public GameRuleAdministrationService(LoginIdentityRepository identities, RefreshTokenRepository sessions,
-            GameRuleVersionService versions, AdminAuditLogRepository audits, Clock clock,
+            Clock clock,
             GameRuleActivationRepository activations, GameRuleRepository rules, GameRuleActivationMapper mapper,
             GameRuleMapper ruleMapper) {
         this.identities = identities;
         this.sessions = sessions;
-        this.versions = versions;
-        this.audits = audits;
         this.clock = clock;
         this.activations = activations;
         this.rules = rules;
@@ -57,10 +51,7 @@ public class GameRuleAdministrationService {
     @PreAuthorize("hasRole('ADMIN')")
     public UUID create(PlayerPrincipal principal, GameRuleRequest request) {
         requireCurrentAdmin(principal);
-        UUID id = versions.create(request);
-        audits.save(new AdminAuditLog(principal.playerId().toString(), "GAME_RULE_CREATED", id.toString(),
-                "Created game rule version", clock.instant()));
-        return id;
+        throw new AppException(ErrorCode.GAME_RULE_MUTATION_DISABLED);
     }
 
     @Transactional
@@ -70,18 +61,7 @@ public class GameRuleAdministrationService {
         if (mode == null || ruleSetId == null || expectedRevision == null || expectedRevision < 0) {
             throw new AppException(ErrorCode.INVALID_REQUEST);
         }
-        var activation = activations.lockCurrent(mode).orElseThrow(() -> new AppException(ErrorCode.INTERNAL_ERROR));
-        if (activation.getRevision() != expectedRevision) throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
-        var target = rules.findById(ruleSetId).orElseThrow(() -> new AppException(ErrorCode.GAME_RULE_NOT_FOUND));
-        var previous = activation.getRuleSet();
-        if (previous == null || !previous.getId().equals(ruleSetId)) {
-            var now = clock.instant();
-            activation.activate(target, now);
-            audits.save(new AdminAuditLog(principal.playerId().toString(), "GAME_RULE_ACTIVATED", ruleSetId.toString(),
-                    "Activated game rule version; previous=" + (previous == null ? "none" : previous.getId()), now));
-            activations.flush();
-        }
-        return mapper.toResponse(activation);
+        throw new AppException(ErrorCode.GAME_RULE_MUTATION_DISABLED);
     }
 
     // These transactions also take fresh admin identity locks; they are not read-only.

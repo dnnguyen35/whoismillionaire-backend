@@ -103,32 +103,29 @@ public class OpenApiAdministrationConfiguration {
                         + "No expectedRevision/requestId input contract. Strict JSON rejects unknown/duplicate fields,trailing roots and enum/type coercion.";
             } else {
                 title = switch (action) {
-                    case "create" -> "Create an immutable game-rule version";
+                    case "create" -> "Disabled: game-rule creation is application-managed";
                     case "list" -> "List immutable game-rule summaries";
                     case "get" -> "Read one immutable game-rule definition";
                     case "activation" -> "Read the CHALLENGE rule activation and revision";
-                    case "activate" -> "Activate a CHALLENGE rule using its current revision";
+                    case "activate" -> "Disabled: CHALLENGE rule activation is application-managed";
                     default -> throw new IllegalStateException("Rule handler needs documentation");
                 };
                 detail = switch (action) {
-                    case "create" -> "Creates a new version and audit with201/ruleSetId only;does NOT activate it. No update/delete endpoint exists for immutable definitions. "
-                            + "tiers has exactly3 entries in catalog tier1/2/3 order;quotas0..100 sum to levels length1..100. "
-                            + "Each answerSeconds1..3600,presentationSeconds1..300,inactivitySeconds1..604800. "
-                            + "Ordered positive total scores strictly increase (not amounts to add);every guaranteed flag is required. "
-                            + "At least one timing mode must be allowed and defaultTimerEnabled must choose an allowed mode. "
-                            + "maxPerSubcategory is1..100;omitted or null uses2. Custom validation returns VALIDATION_ERROR with field details. "
-                            + "Repeated creation is a new version,not requestId replay.";
+                    case "create" -> "Disabled while CHALLENGE uses a fixed application-managed rule. "
+                            + "After fresh ADMIN authorization, a valid JSON body returns409/GAME_RULE_MUTATION_DISABLED; "
+                            + "no version or audit is created. Retained request schema is for compatibility, not permission to create a rule. "
+                            + "Startup provisions the fixed 15-question rule; historical definitions remain immutable and readable.";
                     case "list" -> "Returns summaries only,ordered createdAt descending then ruleSetId descending. "
                             + "page defaults0,range0..10000;size defaults20,range1..100. Empty/tail pages retain totals and content:[].";
                     case "get" -> "Returns the full saved immutable definition with server-assigned tier numbers and level questionNumber fields. "
                             + "Missing ruleSetId returns GAME_RULE_NOT_FOUND. This endpoint does not modify or activate rules.";
-                    case "activation" -> "Only mode CHALLENGE exists. An unconfigured activation returns200 with ruleSetId:null,activatedAt:null,revision:0, "
-                            + "not GAME_RULE_UNAVAILABLE. Creating rules/startup does not automatically activate them.";
-                    case "activate" -> "Only mode CHALLENGE exists. Body requires ruleSetId and nonnegative expectedRevision from the activation GET. "
-                            + "A stale revision returns CONCURRENT_MODIFICATION (409),even when the target rule is already active. "
-                            + "With the current revision,selecting the already-active rule is a no-op preserving revision/activatedAt/audit. "
-                            + "Selecting another existing rule increments revision and records server activatedAt/audit;missing target returns GAME_RULE_NOT_FOUND. "
-                            + "Activation affects future session creation only;existing runs retain their saved rule version and timing.";
+                    case "activation" -> "Only mode CHALLENGE exists. Startup automatically provisions/selects the fixed immutable rule. "
+                            + "This read returns its current pointer/revision without writes. An unconfigured database can return200 "
+                            + "with ruleSetId:null,activatedAt:null,revision:0. Existing runs retain their saved rules and timing.";
+                    case "activate" -> "Disabled while CHALLENGE uses a fixed application-managed rule. "
+                            + "After fresh ADMIN authorization and input validation, returns409/GAME_RULE_MUTATION_DISABLED, "
+                            + "including current-target, stale-revision and unknown-target requests. No pointer/revision/audit changes. "
+                            + "Startup selects the fixed rule for new games; old sessions and command replay preserve their saved rule.";
                     default -> throw new IllegalStateException("Rule handler needs documentation");
                 };
                 detail += " Requires both ADMIN HTTP/method gates and fresh persisted ADMIN identity,active account and owned active ACCOUNT family; "
@@ -151,19 +148,23 @@ public class OpenApiAdministrationConfiguration {
             var success = new ApiResponse().description(title + ". Returns " + (create ? "201." : "200."))
                     .content(generated.getContent());
             headers(success);
-            var responses = new ApiResponses().addApiResponse(create ? "201" : "200", success);
+            boolean disabled = create || activate;
+            if (disabled) operation.setDeprecated(true);
+            var responses = new ApiResponses();
+            if (!disabled) responses.addApiResponse("200", success);
             failures(responses, ErrorCode.UNAUTHENTICATED, ErrorCode.INVALID_TOKEN, ErrorCode.FORBIDDEN, ErrorCode.INVALID_REQUEST, ErrorCode.INTERNAL_ERROR);
-            if (!questions || upload || update || status) failures(responses, ErrorCode.CONCURRENT_MODIFICATION);
+            if ((!questions || upload || update || status) && !disabled) failures(responses, ErrorCode.CONCURRENT_MODIFICATION);
+            if (disabled) failures(responses, ErrorCode.GAME_RULE_MUTATION_DISABLED);
             if (upload || update || status || create || activate || account) failures(responses, ErrorCode.UNSUPPORTED_MEDIA_TYPE);
             if (upload) failures(responses, ErrorCode.INVALID_JSON, ErrorCode.FILE_TOO_LARGE);
             if (questions && (action.equals("search") || action.equals("versions"))) failures(responses, ErrorCode.INVALID_FILTER);
             if (questions && !upload && !action.equals("search")) failures(responses, ErrorCode.QUESTION_NOT_FOUND);
             if (questions && action.equals("get")) failures(responses, ErrorCode.QUESTION_VERSION_NOT_FOUND);
             if (update) failures(responses, ErrorCode.QUESTION_ID_MISMATCH);
-            if (status || create || activate || account) failures(responses, ErrorCode.VALIDATION_ERROR);
+            if (status || activate || account) failures(responses, ErrorCode.VALIDATION_ERROR);
             if (account) failures(responses, ErrorCode.ACCOUNT_NOT_FOUND);
             if (!questions && !account && action.equals("list")) failures(responses, ErrorCode.INVALID_FILTER);
-            if (!questions && !account && (action.equals("get") || activate)) failures(responses, ErrorCode.GAME_RULE_NOT_FOUND);
+            if (!questions && !account && action.equals("get")) failures(responses, ErrorCode.GAME_RULE_NOT_FOUND);
             if (upload || update) {
                 var invalid = new ApiResponse().description("IMPORT_VALIDATION_FAILED:valid JSON with domain errors;no data written. Non-null ImportReport data plus error.")
                         .content(generated.getContent());
@@ -199,7 +200,7 @@ public class OpenApiAdministrationConfiguration {
     OpenApiCustomizer administrationSchemas() {
         return api -> {
             Map<String, Schema> schemas = api.getComponents().getSchemas();
-            for (String name : List.of("QuestionResponse", "ImportReport", "ImportError", "AccountStatusResponse", "GameRuleCreatedResponse",
+            for (String name : List.of("QuestionResponse", "ImportReport", "ImportError", "AccountStatusResponse",
                     "GameRuleResponse", "GameRuleSummaryResponse", "GameRuleActivationResponse")) {
                 Schema<?> schema = schemas.get(name); schema.setRequired(new ArrayList<>(schema.getProperties().keySet()));
             }
@@ -240,7 +241,7 @@ public class OpenApiAdministrationConfiguration {
             ruleSchemas(schemas);
             Schema<?> activation = schemas.get("GameRuleActivationResponse");
             nullable(activation, "ruleSetId", "Null while CHALLENGE has no active rule;revision is0.");
-            nullable(activation, "activatedAt", "Null before initial activation;preserved on same-rule/current-revision no-op.");
+            nullable(activation, "activatedAt", "Null before initial activation;startup selects the fixed rule and admin mutations are disabled.");
         };
     }
 
@@ -256,7 +257,7 @@ public class OpenApiAdministrationConfiguration {
         Schema<?> request = schemas.get("GameRuleRequest");
         request.setAdditionalProperties(false);
         request.setRequired(List.of("tiers", "levels", "presentationSeconds", "inactivitySeconds", "timedAllowed", "untimedAllowed", "defaultTimerEnabled"));
-        request.setDescription("Strict ordered definition:quotas sum to level count;positive total scores strictly increase;timing default must be allowed. Creation does not activate.");
+        request.setDescription("Legacy ordered definition input retained for the disabled admin creation route. Valid JSON requests return GAME_RULE_MUTATION_DISABLED; no version is created.");
         request.addProperty("tiers", array("GameRuleTierRequest", 3, 3)); request.addProperty("levels", array("GameRuleLevelRequest", 1, 100));
         request.addProperty("presentationSeconds", integer(1, 300)); request.addProperty("inactivitySeconds", integer(1, 604800));
         var cap = new Schema<>().anyOf(List.of(integer(1, 100), new Schema<>().types(Set.of("null"))))

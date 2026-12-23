@@ -4,6 +4,7 @@ import com.github.f4b6a3.uuid.UuidCreator;
 import com.whoisthegambleking.backend.dto.request.GameRuleRequest;
 import com.whoisthegambleking.backend.service.AdminBootstrapService;
 import com.whoisthegambleking.backend.service.GameRuleVersionService;
+import com.whoisthegambleking.backend.service.FixedChallengeRuleService;
 import com.whoisthegambleking.backend.support.AuthenticationHttpSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -32,6 +33,7 @@ class AdminGameRuleAccessIntegrationTest extends AuthenticationHttpSupport {
     private static final String ACTIVATION = ROOT + "/activations/CHALLENGE";
     @Autowired private AdminBootstrapService bootstrap;
     @Autowired private GameRuleVersionService versions;
+    @Autowired private FixedChallengeRuleService fixedRules;
 
     private MvcResult admin() throws Exception {
         bootstrap.bootstrap("root@example.test", PASSWORD, "Administrator");
@@ -46,25 +48,23 @@ class AdminGameRuleAccessIntegrationTest extends AuthenticationHttpSupport {
     private MvcResult create(MvcResult actor) throws Exception {
         return mvc.perform(post(ROOT).header(HttpHeaders.AUTHORIZATION, bearer(actor))
                 .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(definition())))
-                .andExpect(status().isCreated()).andReturn();
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.error.errorCode").value("GAME_RULE_MUTATION_DISABLED")).andReturn();
     }
     private String activationBody(UUID id, long revision) {
         return json.writeValueAsString(Map.of("ruleSetId", id, "expectedRevision", revision));
     }
 
-    @Test void createDetailListAndExplicitActivationReturnOnlyDtoContractsAndSafeAudits() throws Exception {
-        var actor = admin(); var before = snapshot();
+    @Test void fixedActivationAndHistoricalReadsRemainAvailableWhileWritesAreDisabled() throws Exception {
+        var actor = admin(); var fixedId = fixedRules.initialize(); var before = snapshot();
         var initial = mvc.perform(get(ACTIVATION).header(HttpHeaders.AUTHORIZATION, bearer(actor)))
                 .andExpect(status().isOk()).andReturn();
-        assertThat(data(initial).get("ruleSetId").isNull()).isTrue();
-        assertThat(data(initial).get("activatedAt").isNull()).isTrue();
-        assertThat(data(initial).get("revision").asLong()).isZero();
+        assertThat(data(initial).get("ruleSetId").asString()).isEqualTo(fixedId.toString());
+        assertThat(data(initial).get("revision").asLong()).isEqualTo(1);
+        var denied = create(actor);
+        assertThat(body(denied).get("data").isNull()).isTrue();
+        assertThat(body(denied).get("traceId").asString()).isNotBlank();
         assertThat(snapshot()).isEqualTo(before);
-        var created = create(actor); UUID id = UUID.fromString(data(created).get("ruleSetId").asString());
-        assertThat(data(created).propertyNames()).containsExactly("ruleSetId");
-        assertThat(body(created).get("error").isNull()).isTrue();
-        assertThat(body(created).get("traceId").asString()).isNotBlank();
-        assertThat(jdbc.queryForObject("SELECT rule_set_id FROM game_rule_activations", UUID.class)).isNull();
+        UUID id = versions.create(definition());
         var detail = mvc.perform(get(ROOT + "/" + id).header(HttpHeaders.AUTHORIZATION, bearer(actor)))
                 .andExpect(status().isOk()).andReturn();
         assertThat(data(detail).propertyNames()).containsExactlyInAnyOrder("ruleSetId", "createdAt", "questionCount", "presentationSeconds",
@@ -78,15 +78,15 @@ class AdminGameRuleAccessIntegrationTest extends AuthenticationHttpSupport {
         var listing = mvc.perform(get(ROOT).header(HttpHeaders.AUTHORIZATION, bearer(actor))).andExpect(status().isOk()).andReturn();
         assertThat(data(listing).get("content").get(0).propertyNames()).containsExactlyInAnyOrder(
                 "ruleSetId", "createdAt", "questionCount", "timedAllowed", "untimedAllowed", "defaultTimerEnabled", "maxPerSubcategory");
-        var activated = mvc.perform(put(ACTIVATION).header(HttpHeaders.AUTHORIZATION, bearer(actor)).contentType(MediaType.APPLICATION_JSON)
-                .content(activationBody(id, 0))).andExpect(status().isOk()).andReturn();
-        assertThat(data(activated).propertyNames()).containsExactlyInAnyOrder("mode", "ruleSetId", "revision", "activatedAt");
-        assertThat(data(activated).get("revision").asLong()).isEqualTo(1);
-        assertThat(data(activated).get("ruleSetId").asString()).isEqualTo(id.toString());
+        var selected = snapshot();
+        mvc.perform(put(ACTIVATION).header(HttpHeaders.AUTHORIZATION, bearer(actor)).contentType(MediaType.APPLICATION_JSON)
+                .content(activationBody(id, 1))).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.errorCode").value("GAME_RULE_MUTATION_DISABLED"));
         var readBack = mvc.perform(get(ACTIVATION).header(HttpHeaders.AUTHORIZATION, bearer(actor))).andExpect(status().isOk()).andReturn();
-        assertThat(data(readBack)).isEqualTo(data(activated));
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM admin_audit_logs WHERE action='GAME_RULE_CREATED'", Integer.class)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM admin_audit_logs WHERE action='GAME_RULE_ACTIVATED'", Integer.class)).isEqualTo(1);
+        assertThat(data(readBack).propertyNames()).containsExactlyInAnyOrder("mode", "ruleSetId", "revision", "activatedAt");
+        assertThat(data(readBack)).isEqualTo(data(initial));
+        assertThat(snapshot()).isEqualTo(selected);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM admin_audit_logs WHERE action IN ('GAME_RULE_CREATED','GAME_RULE_ACTIVATED')", Integer.class)).isZero();
     }
 
     @Test void listingUsesStableIdTieBreakAndBoundedPagesWithoutLoadingDetailsIntoSummary() throws Exception {
@@ -106,35 +106,35 @@ class AdminGameRuleAccessIntegrationTest extends AuthenticationHttpSupport {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.content.length()").value(0));
     }
 
-    @Test void inconsistentRuleInputReturnsFieldValidationAndWritesNothing() throws Exception {
+    @Test void inconsistentRuleInputCannotBypassTheDisabledPolicy() throws Exception {
         var actor = admin(); var before = snapshot(); var valid = definition();
         var invalid = new GameRuleRequest(valid.tiers(), List.of(valid.levels().getFirst()), 10, 86400, true, true, true);
         mvc.perform(post(ROOT).header(HttpHeaders.AUTHORIZATION, bearer(actor)).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(invalid))).andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error.errorCode").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.error.details[0].field").value("tiers"));
+                .content(json.writeValueAsString(invalid))).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.errorCode").value("GAME_RULE_MUTATION_DISABLED"));
         assertThat(snapshot()).isEqualTo(before);
     }
 
-    @Test void missingReadOrActivationTargetReturns404WithoutAudit() throws Exception {
+    @Test void missingReadReturns404WhileActivationDoesNotLookUpTheTarget() throws Exception {
         var actor = admin(); var before = snapshot(); var missing = UuidCreator.getTimeOrderedEpoch(NOW);
         mvc.perform(get(ROOT + "/" + missing).header(HttpHeaders.AUTHORIZATION, bearer(actor))).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error.errorCode").value("GAME_RULE_NOT_FOUND"));
         mvc.perform(put(ACTIVATION).header(HttpHeaders.AUTHORIZATION, bearer(actor)).contentType(MediaType.APPLICATION_JSON)
-                .content(activationBody(missing, 0))).andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.error.errorCode").value("GAME_RULE_NOT_FOUND"));
+                .content(activationBody(missing, 0))).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.errorCode").value("GAME_RULE_MUTATION_DISABLED"));
         assertThat(snapshot()).isEqualTo(before);
     }
 
-    @Test void staleActivationReturns409AndCurrentRevisionReplayIsANoOp() throws Exception {
-        var actor = admin(); var id = versions.create(definition());
+    @Test void staleAndCurrentRevisionRequestsCannotChangeTheFixedActivation() throws Exception {
+        var actor = admin(); var id = versions.create(definition()); var fixed = fixedRules.initialize(); var before = snapshot();
+        for (long revision : List.of(0L, 1L)) {
+            mvc.perform(put(ACTIVATION).header(HttpHeaders.AUTHORIZATION, bearer(actor)).contentType(MediaType.APPLICATION_JSON)
+                    .content(activationBody(id, revision))).andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error.errorCode").value("GAME_RULE_MUTATION_DISABLED"));
+        }
         mvc.perform(put(ACTIVATION).header(HttpHeaders.AUTHORIZATION, bearer(actor)).contentType(MediaType.APPLICATION_JSON)
-                .content(activationBody(id, 0))).andExpect(status().isOk()); var before = snapshot();
-        mvc.perform(put(ACTIVATION).header(HttpHeaders.AUTHORIZATION, bearer(actor)).contentType(MediaType.APPLICATION_JSON)
-                .content(activationBody(id, 0))).andExpect(status().isConflict())
-                .andExpect(jsonPath("$.error.errorCode").value("CONCURRENT_MODIFICATION"));
-        mvc.perform(put(ACTIVATION).header(HttpHeaders.AUTHORIZATION, bearer(actor)).contentType(MediaType.APPLICATION_JSON)
-                .content(activationBody(id, 1))).andExpect(status().isOk()).andExpect(jsonPath("$.data.revision").value(1));
+                .content(activationBody(fixed, 1))).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.errorCode").value("GAME_RULE_MUTATION_DISABLED"));
         assertThat(snapshot()).isEqualTo(before);
     }
 
@@ -233,21 +233,26 @@ class AdminGameRuleAccessIntegrationTest extends AuthenticationHttpSupport {
                 .andExpect(jsonPath("$.error.errorCode").value("METHOD_NOT_ALLOWED"));
         assertThat(snapshot()).isEqualTo(before);
     }
-    @Test void omittedLegacyFieldDefaultsToTwoAndExplicitCapCreatesANewImmutableVersion() throws Exception {
+    @Test void legacyAndExplicitCapWritesAreBlockedWhileHistoricalCapsStayReadable() throws Exception {
         var actor = admin(); var old = definition();
         var legacyBody = Map.of("tiers", old.tiers(), "levels", old.levels(), "presentationSeconds", old.presentationSeconds(),
                 "inactivitySeconds", old.inactivitySeconds(), "timedAllowed", old.timedAllowed(), "untimedAllowed", old.untimedAllowed(),
                 "defaultTimerEnabled", old.defaultTimerEnabled());
-        var legacy = mvc.perform(post(ROOT).header(HttpHeaders.AUTHORIZATION, bearer(actor)).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(legacyBody))).andExpect(status().isCreated()).andReturn();
-        String originalId = data(legacy).get("ruleSetId").asString();
+        var before = snapshot();
+        mvc.perform(post(ROOT).header(HttpHeaders.AUTHORIZATION, bearer(actor)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(legacyBody))).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.errorCode").value("GAME_RULE_MUTATION_DISABLED"));
+        assertThat(snapshot()).isEqualTo(before);
+        String originalId = versions.create(old).toString();
         var original = mvc.perform(get(ROOT + "/" + originalId).header(HttpHeaders.AUTHORIZATION, bearer(actor)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.maxPerSubcategory").value(2)).andReturn();
         var changed = new GameRuleRequest(old.tiers(), old.levels(), 10, 86400, true, true, true, 1);
-        var created = mvc.perform(post(ROOT).header(HttpHeaders.AUTHORIZATION, bearer(actor)).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(changed))).andExpect(status().isCreated()).andReturn();
-        String changedId = data(created).get("ruleSetId").asString();
-        assertThat(changedId).isNotEqualTo(originalId);
+        var selected = snapshot();
+        mvc.perform(post(ROOT).header(HttpHeaders.AUTHORIZATION, bearer(actor)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(changed))).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.errorCode").value("GAME_RULE_MUTATION_DISABLED"));
+        assertThat(snapshot()).isEqualTo(selected);
+        String changedId = versions.create(changed).toString();
         mvc.perform(get(ROOT + "/" + changedId).header(HttpHeaders.AUTHORIZATION, bearer(actor)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.maxPerSubcategory").value(1));
         var reloaded = mvc.perform(get(ROOT + "/" + originalId).header(HttpHeaders.AUTHORIZATION, bearer(actor)))
@@ -263,13 +268,12 @@ class AdminGameRuleAccessIntegrationTest extends AuthenticationHttpSupport {
                 .containsExactly(1, 2);
     }
 
-    @Test void invalidSubcategoryCapIsAFieldValidationErrorWithNoWrites() throws Exception {
+    @Test void invalidSubcategoryCapCannotBypassTheDisabledPolicy() throws Exception {
         var actor = admin(); var before = snapshot(); var input = definition();
         var invalid = new GameRuleRequest(input.tiers(), input.levels(), 10, 86400, true, true, true, 0);
         mvc.perform(post(ROOT).header(HttpHeaders.AUTHORIZATION, bearer(actor)).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(invalid))).andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error.errorCode").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.error.details[0].field").value("maxPerSubcategory"));
+                .content(json.writeValueAsString(invalid))).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.errorCode").value("GAME_RULE_MUTATION_DISABLED"));
         assertThat(snapshot()).isEqualTo(before);
     }
 

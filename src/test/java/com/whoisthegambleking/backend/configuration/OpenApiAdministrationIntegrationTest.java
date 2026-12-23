@@ -3,6 +3,8 @@ package com.whoisthegambleking.backend.configuration;
 import com.whoisthegambleking.backend.dto.request.GameRuleRequest;
 import com.whoisthegambleking.backend.dto.request.QuestionImportRequest;
 import com.whoisthegambleking.backend.service.AdminBootstrapService;
+import com.whoisthegambleking.backend.service.FixedChallengeRuleService;
+import com.whoisthegambleking.backend.service.GameRuleVersionService;
 import com.whoisthegambleking.backend.service.QuestionImportService;
 import com.whoisthegambleking.backend.support.AuthenticationHttpSupport;
 import java.util.LinkedHashMap;
@@ -38,14 +40,16 @@ class OpenApiAdministrationIntegrationTest extends AuthenticationHttpSupport {
     private static final String ACCOUNTS = "/api/admin/accounts/{accountId}/status";
     @Autowired private AdminBootstrapService bootstrap;
     @Autowired private QuestionImportService importer;
+    @Autowired private FixedChallengeRuleService fixedRules;
+    @Autowired private GameRuleVersionService versions;
 
     private record Route(String path, String method, String success) {}
     private static final List<Route> ROUTES = List.of(new Route(QUESTIONS, "get", "200"),
             new Route(QUESTIONS + "/import", "post", "200"), new Route(QUESTIONS + "/{sourceId}", "get", "200"),
             new Route(QUESTIONS + "/{sourceId}", "put", "200"), new Route(QUESTIONS + "/{sourceId}/versions", "get", "200"),
             new Route(QUESTIONS + "/{sourceId}/status", "patch", "200"), new Route(ACCOUNTS, "patch", "200"),
-            new Route(RULES, "get", "200"), new Route(RULES, "post", "201"), new Route(RULES + "/{ruleSetId}", "get", "200"),
-            new Route(ACTIVATION, "get", "200"), new Route(ACTIVATION, "put", "200"));
+            new Route(RULES, "get", "200"), new Route(RULES, "post", null), new Route(RULES + "/{ruleSetId}", "get", "200"),
+            new Route(ACTIVATION, "get", "200"), new Route(ACTIVATION, "put", null));
 
     @BeforeEach void seedOnlySyntheticQuestion() {
         assertThat(importer.importJson(json.writeValueAsBytes(List.of(row("Private admin fixture original"))), false, "fixture-admin").created()).isEqualTo(1);
@@ -122,7 +126,15 @@ class OpenApiAdministrationIntegrationTest extends AuthenticationHttpSupport {
             var operation = op(spec, route.path(), route.method());
             assertThat(operation.get("security").size()).isEqualTo(1);
             assertThat(operation.get("security").get(0).propertyNames()).containsExactly("bearerAuth");
-            assertThat(operation.get("responses").propertyNames()).filteredOn(code -> code.startsWith("2")).containsExactly(route.success());
+            var successes = assertThat(operation.get("responses").propertyNames()).filteredOn(code -> code.startsWith("2"));
+            if (route.success() == null) {
+                successes.isEmpty();
+                assertThat(operation.get("deprecated").asBoolean()).isTrue();
+                assertThat(operation.get("responses").get("409").get("x-error-codes"))
+                        .extracting(JsonNode::asString).containsExactly("GAME_RULE_MUTATION_DISABLED");
+            } else {
+                successes.containsExactly(route.success());
+            }
             assertThat(operation.get("summary").asString()).isNotBlank();
             assertThat(operation.get("description").asString()).contains("ADMIN", "no refresh cookie or CSRF", "NOT YET", "Practice is skipped");
             assertThat(operation.get("responses").has("429")).isFalse();
@@ -209,20 +221,23 @@ class OpenApiAdministrationIntegrationTest extends AuthenticationHttpSupport {
         assertThat(data(current).get("version").asInt()).isEqualTo(3); assertThat(data(current).get("status").asString()).isEqualTo("DRAFT");
     }
 
-    @Test void realRuleCreationAndRevisionActivationKeepNestedResponseNumbersAndNullableInitialState() throws Exception {
+    @Test void documentedDisabledWritesPreserveFixedActivationAndHistoricalReadSchemas() throws Exception {
         var spec = spec(); String auth = bearer(admin()); String activePath = RULES + "/activations/CHALLENGE";
+        UUID fixedId = fixedRules.initialize();
         var initial = read(auth, activePath); success(spec, ACTIVATION, "get", 200, initial);
         shape(schemas(spec).get("GameRuleActivationResponse"), data(initial));
-        assertThat(data(initial).get("ruleSetId").isNull()).isTrue();
+        assertThat(data(initial).get("ruleSetId").asString()).isEqualTo(fixedId.toString());
         var definition = new LinkedHashMap<String, Object>(Map.of("tiers", List.of(new GameRuleRequest.Tier(1, 30),
                 new GameRuleRequest.Tier(1, 45), new GameRuleRequest.Tier(1, 60)),
                 "levels", List.of(new GameRuleRequest.Level(100L, false), new GameRuleRequest.Level(200L, true), new GameRuleRequest.Level(500L, false)),
                 "presentationSeconds", 10, "inactivitySeconds", 86400, "timedAllowed", true, "untimedAllowed", true, "defaultTimerEnabled", true));
         definition.put("maxPerSubcategory", null);
-        var created = mvc.perform(post(RULES).header(HttpHeaders.AUTHORIZATION, auth).contentType(MediaType.APPLICATION_JSON)
+        var before = snapshot();
+        var denied = mvc.perform(post(RULES).header(HttpHeaders.AUTHORIZATION, auth).contentType(MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsString(definition))).andReturn();
-        success(spec, RULES, "post", 201, created); shape(schemas(spec).get("GameRuleCreatedResponse"), data(created));
-        String id = data(created).get("ruleSetId").asString();
+        failure(spec, RULES, "post", denied, 409, "GAME_RULE_MUTATION_DISABLED");
+        assertThat(snapshot()).isEqualTo(before);
+        String id = versions.create(json.readValue(json.writeValueAsString(definition), GameRuleRequest.class)).toString();
         var rule = read(auth, RULES + "/" + id); success(spec, RULES + "/{ruleSetId}", "get", 200, rule);
         shape(schemas(spec).get("GameRuleResponse"), data(rule));
         assertThat(data(rule).get("maxPerSubcategory").asInt()).isEqualTo(2);
@@ -230,17 +245,17 @@ class OpenApiAdministrationIntegrationTest extends AuthenticationHttpSupport {
         for (var level : data(rule).get("levels")) shape(schemas(spec).get("GameRuleLevelResponse"), level);
         var list = read(auth, RULES); success(spec, RULES, "get", 200, list);
         shape(schemas(spec).get("GameRuleSummaryResponse"), data(list).get("content").get(0));
-        String first = json.writeValueAsString(Map.of("ruleSetId", id, "expectedRevision", 0));
-        var activated = mvc.perform(put(activePath).header(HttpHeaders.AUTHORIZATION, auth).contentType(MediaType.APPLICATION_JSON).content(first)).andReturn();
-        success(spec, ACTIVATION, "put", 200, activated);
-        assertThat(data(activated).get("revision").asLong()).isEqualTo(1);
-        var before = snapshot();
-        var stale = mvc.perform(put(activePath).header(HttpHeaders.AUTHORIZATION, auth).contentType(MediaType.APPLICATION_JSON).content(first)).andReturn();
-        failure(spec, ACTIVATION, "put", stale, 409, "CONCURRENT_MODIFICATION");
-        var noop = mvc.perform(put(activePath).header(HttpHeaders.AUTHORIZATION, auth).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("ruleSetId", id, "expectedRevision", 1)))).andReturn();
-        success(spec, ACTIVATION, "put", 200, noop); assertThat(data(noop)).isEqualTo(data(activated));
-        assertThat(snapshot()).isEqualTo(before);
+        var selected = snapshot();
+        for (long revision : List.of(0L, 1L)) {
+            var activation = mvc.perform(put(activePath).header(HttpHeaders.AUTHORIZATION, auth).contentType(MediaType.APPLICATION_JSON)
+                    .content(json.writeValueAsString(Map.of("ruleSetId", id, "expectedRevision", revision)))).andReturn();
+            failure(spec, ACTIVATION, "put", activation, 409, "GAME_RULE_MUTATION_DISABLED");
+        }
+        var same = mvc.perform(put(activePath).header(HttpHeaders.AUTHORIZATION, auth).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("ruleSetId", fixedId, "expectedRevision", 1)))).andReturn();
+        failure(spec, ACTIVATION, "put", same, 409, "GAME_RULE_MUTATION_DISABLED");
+        assertThat(data(read(auth, activePath))).isEqualTo(data(initial));
+        assertThat(snapshot()).isEqualTo(selected);
     }
 
     @Test void accountStatusChangesReturnSafeMetadataAndSameStatusIsNoOp() throws Exception {

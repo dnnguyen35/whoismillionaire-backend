@@ -149,6 +149,46 @@ class OpenApiGameplayIntegrationTest extends AuthenticationHttpSupport {
         assertThat(spec.get("paths").propertyNames()).noneMatch(path -> path.contains("practice") || path.equals(BASE + "/active"));
     }
 
+    @Test void playerRulesAndAvailabilityHaveConcreteBearerContractsAndDocumentStateEligibility() throws Exception {
+        var spec = spec();
+        for (String path : List.of("/api/game-rules/current", OWNED + "/rules", OWNED + "/lifelines")) {
+            var op = spec.get("paths").get(path).get("get");
+            assertThat(op.get("security").size()).isEqualTo(1);
+            assertThat(op.get("security").get(0).propertyNames()).containsExactly("bearerAuth");
+            assertThat(op.get("tags").get(0).asString()).isEqualTo(path.endsWith("lifelines") ? "Lifelines" : "Challenge");
+            assertThat(op.get("responses").propertyNames()).filteredOn(code -> code.startsWith("2")).containsExactly("200");
+            assertThat(op.get("responses").get("200").get("content").get("application/json").get("schema").get("$ref").asString())
+                    .isEqualTo("#/components/schemas/ApiResponse" + (path.endsWith("lifelines")
+                            ? "GameLifelineAvailabilityResponse" : "PlayerGameRulesResponse"));
+            assertThat(op.get("responses").get("401").get("x-error-codes")).extracting(JsonNode::asString)
+                    .contains("UNAUTHENTICATED", "INVALID_TOKEN");
+            assertThat(op.get("description").asString()).contains("No refresh cookie or CSRF", "no-store");
+        }
+        assertThat(spec.get("paths").get(OWNED + "/rules").get("get").get("description").asString())
+                .contains("Never substitutes", "legacy");
+        assertThat(spec.get("paths").get(OWNED + "/lifelines").get("get").get("description").asString())
+                .contains("question6", "five correct", "GAME_LIFELINE_CONTENT_UNAVAILABLE", "exactly expiresAt", "not command receipts");
+        var schemas = spec.get("components").get("schemas");
+        for (String name : List.of("PlayerGameRulesResponse", "PayoutRules", "LifelineRule", "GameLifelineAvailabilityResponse", "LifelineState")) {
+            assertThat(schemas.get(name).get("required")).extracting(JsonNode::asString)
+                    .containsExactlyInAnyOrderElementsOf(schemas.get(name).get("properties").propertyNames());
+        }
+        assertThat(schemas.get("LifelineState").get("properties").propertyNames())
+                .containsExactlyInAnyOrder("type", "used", "unlocked", "eligible", "unlockQuestionNumber");
+        for (String field : List.of("questionNumber", "expiresAt")) {
+            assertThat(schemas.get("GameLifelineAvailabilityResponse").get("properties").get(field).get("anyOf"))
+                    .anySatisfy(branch -> assertThat(branch.path("type").asString("")).isEqualTo("null"));
+        }
+        String auth = bearer(guest());
+        var preview = mvc.perform(get("/api/game-rules/current").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk()).andReturn();
+        assertThat(preview.getResponse().getHeader("Cache-Control")).contains("no-store");
+        assertThat(body(preview).get("traceId").asString()).isEqualTo(preview.getResponse().getHeader("X-Request-ID"));
+        assertThat(data(preview).propertyNames()).containsExactlyInAnyOrderElementsOf(schemas.get("PlayerGameRulesResponse").get("properties").propertyNames());
+        assertThat(data(preview).get("rules").get("ruleSetId").asString()).isEqualTo(ruleId.toString());
+        assertThat(data(preview).toString()).doesNotContain("questionText", "correctOption", "explanation", "systemKey");
+    }
+
     @Test void schemasPreserveStrictRequestsRuleDefaultsStateNullabilityAndSafeQuestionShape() throws Exception {
         var schemas = spec().get("components").get("schemas");
         for (String name : List.of("GameSessionCreateRequest", "GameQuestionCommandRequest", "GameAnswerRequest", "GameExitRequest")) {

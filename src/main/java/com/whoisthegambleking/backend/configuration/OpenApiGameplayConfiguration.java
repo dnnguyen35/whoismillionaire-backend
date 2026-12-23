@@ -130,6 +130,77 @@ public class OpenApiGameplayConfiguration {
     }
 
     @Bean
+    OperationCustomizer playerRuleDocumentation() {
+        return (operation, handler) -> {
+            if (!handler.getBeanType().getSimpleName().equals("PlayerGameRuleController")) return operation;
+            String action = handler.getMethod().getName();
+            boolean preview = action.equals("currentRules");
+            boolean availability = action.equals("lifelines");
+            operation.setSummary(preview ? "Preview the current CHALLENGE rules" : availability
+                    ? "Reload owned lifeline eligibility" : "Read the owned session's saved rules");
+            operation.setDescription((preview
+                    ? "Read the current activation before creating a game. Startup provisions the fixed 15-level virtual-points preset; "
+                        + "admin create/activate are disabled. Preview is not a reservation: creation freezes its own ruleSetId. "
+                    : availability
+                    ? "Reconciles due presentation, timed-answer timeout and between-question inactivity exactly as current-question. "
+                        + "Returns current per-run used/unlocked/eligible flags, not command receipts or advice. "
+                        + "For the fixed rule ASK_EXPERTS unlocks after five correct answers and is eligible while answering question6 onward. "
+                        + "Legacy saved rules unlock all four lifelines from question1. Used lifelines stay ineligible across reload. "
+                        + "Eligibility covers phase, usage and unlock only; phone/experts still require approved matching content on first use "
+                        + "and can return GAME_LIFELINE_CONTENT_UNAVAILABLE without consuming a use. No advice is generated or reserved here. "
+                        + "Timed expiry is exclusive, including exactly expiresAt; untimed active questions retain expiresAt:null indefinitely. "
+                    : "Read the immutable rule version referenced by this owned session, including completed and legacy games. "
+                        + "Never substitutes today's activation. Does not reconcile the game or change its timing. ")
+                    + "Rules include ladder totals, safety milestones, timer defaults/durations, payout bases and four once-per-run lifelines. "
+                    + "LEVEL_TOTAL replaces the score with the reached level (never sums levels); guarantees require a correct answer at that milestone. "
+                    + "STOPPED keeps CURRENT_SCORE only between questions; wrong answer, TIMEOUT, ABANDONED and INACTIVITY pay GUARANTEED_SCORE. "
+                    + "Only a correct final answer wins. Deadline extensions (phone30/expert60 seconds) apply only to timed games. "
+                    + "Requires guest/account Bearer, current persisted identity, active linked account and active owned authentication family. "
+                    + "Foreign/missing session IDs return GAME_SESSION_NOT_FOUND. No refresh cookie or CSRF is required. "
+                    + "No question, answer key, explanation, advisor content or credentials are returned. Success uses Cache-Control: no-store.");
+            operation.setSecurity(List.of(new SecurityRequirement().addList("bearerAuth")));
+            var success = operation.getResponses().get("200");
+            success.setDescription("Current authorized metadata in ApiResponse; no-store.");
+            headers(success);
+            var responses = new ApiResponses().addApiResponse("200", success);
+            failures(responses, ErrorCode.INVALID_TOKEN, ErrorCode.UNAUTHENTICATED, ErrorCode.FORBIDDEN,
+                    ErrorCode.INVALID_REQUEST, ErrorCode.CONCURRENT_MODIFICATION, ErrorCode.INTERNAL_ERROR);
+            if (preview) failures(responses, ErrorCode.GAME_RULE_UNAVAILABLE, ErrorCode.GAME_RULE_NOT_FOUND);
+            else failures(responses, ErrorCode.GAME_SESSION_NOT_FOUND);
+            operation.setResponses(responses);
+            return operation;
+        };
+    }
+
+    @Bean
+    OpenApiCustomizer playerRuleSchemas() {
+        return api -> {
+            var schemas = api.getComponents().getSchemas();
+            for (String name : List.of("PlayerGameRulesResponse", "PayoutRules", "LifelineRule",
+                    "GameLifelineAvailabilityResponse", "LifelineState")) {
+                Schema<?> schema = schemas.get(name);
+                schema.setRequired(new ArrayList<>(schema.getProperties().keySet()));
+            }
+            schemas.get("PlayerGameRulesResponse").setDescription("Safe current preview or original owned-session rules. "
+                    + "Use rules.ruleSetId to correlate with creation/current-question; old rules retain their original ladder/timing.");
+            schemas.get("PayoutRules").setDescription("Virtual points only. LEVEL_TOTAL is the level's total, not additive. "
+                    + "CURRENT_SCORE is the last correctly reached score; GUARANTEED_SCORE is the last correctly passed safety milestone or zero.");
+            schemas.get("LifelineRule").setDescription("One use per run. unlockQuestionNumber is6 for fixed-rule experts and1 otherwise. "
+                    + "timedExtensionSeconds is applied on successful first use only in timed play. advisorCount: phone1, experts3, others0. "
+                    + "The backend selects advisor identities; clients cannot choose them. Outcomes and option mappings persist across retry/reload.");
+            Schema<?> availability = schemas.get("GameLifelineAvailabilityResponse");
+            availability.setDescription("Authorized server snapshot after lifecycle reconciliation, never an advisor-content reservation.");
+            nullable(availability, "questionNumber", "Null before the first question is opened.");
+            nullable(availability, "expiresAt", "Saved timed answer deadline; null before activation and throughout untimed answering. "
+                    + "Can retain the final timed deadline after completion.");
+            schemas.get("LifelineState").setDescription("used is per run; unlocked is permanent progress eligibility "
+                    + "(experts unlock upon correctly passing q5 in the fixed preset). eligible requires an active answering phase, "
+                    + "unlocked and unused. It does not guarantee approved advice exists or replace the server's first-use validation. "
+                    + "Audio and old accepted-receipt replay retain their existing separate rules.");
+        };
+    }
+
+    @Bean
     OpenApiCustomizer gameplaySchemas() {
         return api -> {
             Map<String, Schema> schemas = api.getComponents().getSchemas();

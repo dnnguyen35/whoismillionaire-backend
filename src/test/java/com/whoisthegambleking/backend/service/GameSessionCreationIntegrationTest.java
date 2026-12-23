@@ -44,6 +44,7 @@ class GameSessionCreationIntegrationTest extends AuthenticationHttpSupport {
     @Autowired private GameSessionCreationService creation;
     @Autowired private GameRuleVersionService versions;
     @Autowired private GameSessionRepository games;
+    @Autowired private FixedChallengeRuleService fixedRules;
     private PlayerPrincipal guest;
     private PlayerPrincipal member;
     private UUID ruleId;
@@ -159,7 +160,9 @@ class GameSessionCreationIntegrationTest extends AuthenticationHttpSupport {
 
     @Test void releasedRunReplaysItsOriginalDefaultAndVersionIdsAfterActivationAndCatalogChanges() {
         UUID request = new UUID(0, 1); UUID id = creation.create(guest, request, null);
-        activate(false);
+        var fixedId = fixedRules.initialize();
+        assertThat(fixedId).isNotEqualTo(ruleId);
+        assertThat(jdbc.queryForObject("SELECT rule_set_id FROM game_rule_activations", UUID.class)).isEqualTo(fixedId);
         jdbc.update("UPDATE questions SET status='DISABLED',revision=revision+1 WHERE id=?", questionIds.getFirst());
         jdbc.update("UPDATE game_sessions SET active_player_id=NULL,revision=revision+1 WHERE id=?", id);
         var before = snapshot();

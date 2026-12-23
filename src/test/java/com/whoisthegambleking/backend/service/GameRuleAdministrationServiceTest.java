@@ -4,7 +4,6 @@ import com.github.f4b6a3.uuid.UuidCreator;
 import com.whoisthegambleking.backend.configuration.PlayerPrincipal;
 import com.whoisthegambleking.backend.dto.request.GameRuleRequest;
 import com.whoisthegambleking.backend.entity.Account;
-import com.whoisthegambleking.backend.entity.AdminAuditLog;
 import com.whoisthegambleking.backend.entity.AuthSession;
 import com.whoisthegambleking.backend.entity.Player;
 import com.whoisthegambleking.backend.enums.AccountRole;
@@ -25,7 +24,6 @@ import org.springframework.data.domain.PageRequest;
 import org.junit.jupiter.params.provider.CsvSource;
 import com.whoisthegambleking.backend.repository.GameRuleActivationRepository;
 import com.whoisthegambleking.backend.repository.GameRuleRepository;
-import com.whoisthegambleking.backend.repository.AdminAuditLogRepository;
 import com.whoisthegambleking.backend.repository.LoginIdentityRepository;
 import com.whoisthegambleking.backend.repository.RefreshTokenRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,7 +31,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -46,7 +43,6 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -54,8 +50,6 @@ import static org.mockito.Mockito.when;
 class GameRuleAdministrationServiceTest {
     @Mock private LoginIdentityRepository identities;
     @Mock private RefreshTokenRepository sessions;
-    @Mock private GameRuleVersionService versions;
-    @Mock private AdminAuditLogRepository audits;
     @Mock private GameRuleActivationRepository activations;
     @Mock private GameRuleRepository rules;
     private final GameRuleActivationMapper mapper = Mappers.getMapper(GameRuleActivationMapper.class);
@@ -73,7 +67,7 @@ class GameRuleAdministrationServiceTest {
     }
 
     private GameRuleAdministrationService service() {
-        return new GameRuleAdministrationService(identities, sessions, versions, audits, Clock.fixed(now, ZoneOffset.UTC),
+        return new GameRuleAdministrationService(identities, sessions, Clock.fixed(now, ZoneOffset.UTC),
                 activations, rules, mapper, ruleMapper);
     }
 
@@ -88,17 +82,10 @@ class GameRuleAdministrationServiceTest {
     }
 
     @Test
-    void eligibleAdminCreatesVersionAndAuditIdentifiesActorAndReturnedVersionWithoutPayload() {
-        var id = UuidCreator.getTimeOrderedEpoch(now);
-        when(versions.create(request)).thenReturn(id);
-        assertThat(service().create(principal(), request)).isEqualTo(id);
-        var captured = ArgumentCaptor.forClass(AdminAuditLog.class); verify(audits).save(captured.capture());
-        var audit = captured.getValue();
-        assertThat(ReflectionTestUtils.getField(audit, "actorId")).isEqualTo(player.getId().toString());
-        assertThat(ReflectionTestUtils.getField(audit, "action")).isEqualTo("GAME_RULE_CREATED");
-        assertThat(ReflectionTestUtils.getField(audit, "targetId")).isEqualTo(id.toString());
-        assertThat(ReflectionTestUtils.getField(audit, "summary")).isEqualTo("Created game rule version");
-        assertThat(ReflectionTestUtils.getField(audit, "createdAt")).isEqualTo(now);
+    void eligibleAdminCannotCreateARuleOrReachRuleRepositories() {
+        var error = catchThrowableOfType(AppException.class, () -> service().create(principal(), request));
+        assertThat(error.getErrorCode()).isEqualTo(ErrorCode.GAME_RULE_MUTATION_DISABLED);
+        verifyNoInteractions(rules, activations);
     }
 
     @ParameterizedTest
@@ -126,7 +113,7 @@ class GameRuleAdministrationServiceTest {
         var input = principal;
         var error = catchThrowableOfType(AppException.class, () -> service().create(input, request));
         assertThat(error.getErrorCode()).isEqualTo(scenario.equals("anonymous") ? ErrorCode.UNAUTHENTICATED : ErrorCode.FORBIDDEN);
-        verifyNoInteractions(versions, audits);
+        verifyNoInteractions(activations);
     }
     @Test
     void readsCompleteDefinitionAndSummaryPageWithoutCreatingVersionsOrAudit() {
@@ -142,7 +129,7 @@ class GameRuleAdministrationServiceTest {
             assertThat(summary.ruleSetId()).isEqualTo(version.getId());
             assertThat(summary.questionCount()).isEqualTo(1);
         });
-        verifyNoInteractions(versions, audits);
+        verifyNoInteractions(activations);
     }
 
     @Test
@@ -151,7 +138,7 @@ class GameRuleAdministrationServiceTest {
         when(rules.findById(id)).thenReturn(Optional.empty());
         var error = catchThrowableOfType(AppException.class, () -> service().get(principal(), id));
         assertThat(error.getErrorCode()).isEqualTo(ErrorCode.GAME_RULE_NOT_FOUND);
-        verifyNoInteractions(versions, audits);
+        verifyNoInteractions(activations);
     }
 
     @ParameterizedTest
@@ -159,7 +146,7 @@ class GameRuleAdministrationServiceTest {
     void paginationBoundsRejectBeforeRuleQuery(int page, int size) {
         var error = catchThrowableOfType(AppException.class, () -> service().list(principal(), page, size));
         assertThat(error.getErrorCode()).isEqualTo(ErrorCode.INVALID_FILTER);
-        verifyNoInteractions(rules, versions, audits);
+        verifyNoInteractions(rules);
     }
 
     @Test
@@ -172,7 +159,7 @@ class GameRuleAdministrationServiceTest {
         assertThat(result.ruleSetId()).isNull();
         assertThat(result.activatedAt()).isNull();
         assertThat(result.revision()).isZero();
-        verifyNoInteractions(rules, versions, audits);
+        verifyNoInteractions(rules);
     }
 
 }

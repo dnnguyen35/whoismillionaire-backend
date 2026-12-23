@@ -55,7 +55,7 @@ public class OpenApiConfiguration {
                         tag("Question Reports", "Owned submissions and safe report views."),
                         tag("Admin Accounts", "ADMIN account locking and current authorization checks."),
                         tag("Admin Questions", "ADMIN catalog, import preview or commit, versions and status."),
-                        tag("Admin Game Rules", "ADMIN immutable rule versions and revision-checked activation."),
+                        tag("Admin Game Rules", "ADMIN historical rule reads; rule creation/activation are disabled and application-managed."),
                         tag("Admin Advisors", "ADMIN advisor profiles and approved version-specific content."),
                         tag("Admin Audio", "ADMIN private uploads, review, publication and staging cleanup."),
                         tag("Admin Question Reports", "ADMIN historical report detail and revision-checked moderation."),
@@ -149,6 +149,7 @@ public class OpenApiConfiguration {
                 case "fiftyFifty", "askAudience" -> "Lifelines";
                 default -> "Challenge";
             };
+            case "PlayerGameRuleController" -> handler.getMethod().getName().equals("lifelines") ? "Lifelines" : "Challenge";
             case "ExpertPanelController", "PhoneFriendController" -> "Lifelines";
             case "QuestionCategoryController" -> "Categories";
             case "GameHistoryController", "PlayerAchievementController" -> "History and Achievements";

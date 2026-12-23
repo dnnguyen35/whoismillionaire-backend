@@ -65,7 +65,7 @@ class FlywayMigrationTest {
         } else if (test.getTags().contains("upgradeV10")) {
             assertThat(Flyway.configure().configuration(flyway.getConfiguration()).target("10").load().migrate().migrationsExecuted).isEqualTo(10);
         } else {
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(29);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(30);
         }
     }
 
@@ -77,15 +77,15 @@ class FlywayMigrationTest {
     @Test
     void appliesAllMigrationsInOrderAndValidatesTheirChecksums() {
         var applied = flyway.info().applied();
-        assertThat(applied).extracting(m -> m.getVersion().getVersion()).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29");
+        assertThat(applied).extracting(m -> m.getVersion().getVersion()).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30");
         assertThat(applied).extracting(MigrationInfo::getScript)
-                .containsExactly("V1__question_catalog.sql", "V2__question_catalog_h2.sql", "V3__accounts_and_players.sql", "V4__auth_sessions.sql", "V5__refresh_tokens.sql", "V6__password_recovery.sql", "V7__verified_signup_receipt.sql", "V8__game_rule_versions.sql", "V9__game_rule_activation.sql", "V10__game_rule_listing_index.sql", "V11__rule_subcategory_limit.sql", "V12__game_session_creation.sql", "V13__game_presentation_timing.sql", "V14__game_presentation_commands.sql", "V15__game_answers.sql", "V16__game_lifecycle_storage.sql", "V17__game_inactivity_deadline_h2.sql", "V18__game_exit_results.sql", "V19__advisor_content.sql", "V20__audio_assets_and_upload_policy.sql", "V21__audio_upload_tickets_and_r2_locations.sql", "V22__audio_publication.sql", "V23__game_fifty_fifty.sql", "V24__game_audience.sql", "V25__game_phone_friend.sql", "V26__game_expert_panel.sql", "V27__game_history_index.sql", "V28__leaderboard_index.sql", "V29__question_reports.sql");
+                .containsExactly("V1__question_catalog.sql", "V2__question_catalog_h2.sql", "V3__accounts_and_players.sql", "V4__auth_sessions.sql", "V5__refresh_tokens.sql", "V6__password_recovery.sql", "V7__verified_signup_receipt.sql", "V8__game_rule_versions.sql", "V9__game_rule_activation.sql", "V10__game_rule_listing_index.sql", "V11__rule_subcategory_limit.sql", "V12__game_session_creation.sql", "V13__game_presentation_timing.sql", "V14__game_presentation_commands.sql", "V15__game_answers.sql", "V16__game_lifecycle_storage.sql", "V17__game_inactivity_deadline_h2.sql", "V18__game_exit_results.sql", "V19__advisor_content.sql", "V20__audio_assets_and_upload_policy.sql", "V21__audio_upload_tickets_and_r2_locations.sql", "V22__audio_publication.sql", "V23__game_fifty_fifty.sql", "V24__game_audience.sql", "V25__game_phone_friend.sql", "V26__game_expert_panel.sql", "V27__game_history_index.sql", "V28__leaderboard_index.sql", "V29__question_reports.sql", "V30__system_game_rule_key.sql");
         assertThat(applied).allSatisfy(migration -> {
             assertThat(migration.getState()).isEqualTo(MigrationState.SUCCESS);
             assertThat(migration.getChecksum()).isNotNull();
         });
         assertThat(flyway.info().pending()).isEmpty();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("29");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("30");
         flyway.validate();
     }
 
@@ -237,7 +237,7 @@ class FlywayMigrationTest {
 
         assertThat(businessData()).isEqualTo(dataBefore);
         assertThat(rows("\"flyway_schema_history\"", "\"installed_rank\"")).isEqualTo(historyBefore);
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("29");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("30");
         assertThat(flyway.info().pending()).isEmpty();
         flyway.validate();
     }
@@ -334,15 +334,15 @@ class FlywayMigrationTest {
         assertThat(before.values()).allSatisfy(data -> assertThat(data).isNotEmpty());
         var historyBefore = rows("\"flyway_schema_history\"", "\"installed_rank\"");
 
-        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(27);
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(28);
 
         for (String table : CATALOG_TABLES) assertThat(rows(table, "ID")).isEqualTo(before.get(table));
         assertThat(rows("ACCOUNTS", "ID")).isEmpty();
         assertThat(rows("PLAYERS", "ID")).isEmpty();
         assertThat(rows("AUTH_SESSIONS", "ID")).isEmpty();
         assertThat(rows("\"flyway_schema_history\"", "\"installed_rank\""))
-                .hasSize(historyBefore.size() + 27).containsAll(historyBefore);
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("29");
+                .hasSize(historyBefore.size() + 28).containsAll(historyBefore);
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("30");
         assertThat(flyway.info().pending()).isEmpty();
         flyway.validate();
         var upgraded = businessData();
@@ -423,7 +423,7 @@ class FlywayMigrationTest {
         assertThat(before.values()).allSatisfy(data -> assertThat(data).isNotEmpty());
         var historyBefore = rows("\"flyway_schema_history\"", "\"installed_rank\"");
 
-        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(26);
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(27);
 
         for (String table : PRE_SESSION_TABLES) {
             var afterRows = rows(table, "ID");
@@ -437,8 +437,8 @@ class FlywayMigrationTest {
         }
         assertThat(rows("AUTH_SESSIONS", "ID")).isEmpty();
         assertThat(rows("\"flyway_schema_history\"", "\"installed_rank\""))
-                .hasSize(historyBefore.size() + 26).containsAll(historyBefore);
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("29");
+                .hasSize(historyBefore.size() + 27).containsAll(historyBefore);
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("30");
         assertThat(flyway.info().pending()).isEmpty();
         flyway.validate();
         UUID sessionId = UuidCreator.getTimeOrderedEpoch(seedTime().toInstant());
@@ -464,7 +464,7 @@ class FlywayMigrationTest {
         seedCommittedData(); seedAccountPlayerData(); seedAuthSessionData(); seedRefreshTokenData(); seedPasswordRecoveryData();
         var before = businessData();
         var history = rows("\"flyway_schema_history\"", "\"installed_rank\"");
-        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(23);
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(24);
         var after = businessData();
         after.get("ACCOUNTS").forEach(row -> {
             for (String field : List.of("SIGNUP_ID", "SIGNUP_OWNER_HASH", "EMAIL_VERIFIED_AT")) {
@@ -473,7 +473,7 @@ class FlywayMigrationTest {
         });
         assertThat(after).isEqualTo(before);
         assertThat(rows("\"flyway_schema_history\"", "\"installed_rank\""))
-                .hasSize(history.size() + 23).containsAll(history);
+                .hasSize(history.size() + 24).containsAll(history);
         assertThat(flyway.migrate().migrationsExecuted).isZero(); flyway.validate();
     }
 
@@ -485,13 +485,13 @@ class FlywayMigrationTest {
                 UuidCreator.getTimeOrderedEpoch(seedTime().toInstant()), "e".repeat(64), rows("ACCOUNTS", "ID").getFirst().get("ID"));
         var before = businessData();
         var history = rows("\"flyway_schema_history\"", "\"installed_rank\"");
-        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(22);
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(23);
         assertThat(businessData()).isEqualTo(before);
         for (String table : List.of("GAME_RULE_SETS", "GAME_RULE_TIERS", "GAME_RULE_LEVELS")) {
             assertThat(rows(table, "ID")).isEmpty();
         }
         var afterHistory = rows("\"flyway_schema_history\"", "\"installed_rank\"");
-        assertThat(afterHistory).hasSize(history.size() + 22).containsAll(history);
+        assertThat(afterHistory).hasSize(history.size() + 23).containsAll(history);
         assertThat(flyway.migrate().migrationsExecuted).isZero(); flyway.validate();
         assertThat(businessData()).isEqualTo(before);
         assertThat(rows("\"flyway_schema_history\"", "\"installed_rank\"")).isEqualTo(afterHistory);
@@ -512,7 +512,7 @@ class FlywayMigrationTest {
         var before = businessData();
         for (String table : List.of("GAME_RULE_SETS", "GAME_RULE_TIERS", "GAME_RULE_LEVELS")) before.put(table, rows(table, "ID"));
         var history = rows("\"flyway_schema_history\"", "\"installed_rank\"");
-        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(21);
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(22);
         assertPreservedRows(before);
         var metadata = rows("GAME_RULE_ACTIVATIONS", "MODE");
         assertThat(metadata).singleElement().satisfies(row -> {
@@ -522,7 +522,7 @@ class FlywayMigrationTest {
             assertThat(row.get("REVISION")).isEqualTo(0L);
         });
         var afterHistory = rows("\"flyway_schema_history\"", "\"installed_rank\"");
-        assertThat(afterHistory).hasSize(history.size() + 21).containsAll(history);
+        assertThat(afterHistory).hasSize(history.size() + 22).containsAll(history);
         assertThat(flyway.migrate().migrationsExecuted).isZero(); flyway.validate();
         assertPreservedRows(before);
         assertThat(rows("GAME_RULE_ACTIVATIONS", "MODE")).isEqualTo(metadata);
@@ -543,12 +543,12 @@ class FlywayMigrationTest {
         for (String table : List.of("GAME_RULE_SETS", "GAME_RULE_TIERS", "GAME_RULE_LEVELS")) before.put(table, rows(table, "ID"));
         var activation = rows("GAME_RULE_ACTIVATIONS", "MODE");
         var history = rows("\"flyway_schema_history\"", "\"installed_rank\"");
-        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(20);
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(21);
         assertThat(indexes("GAME_RULE_SETS", false).values()).contains(List.of("CREATED_AT", "ID"));
         assertPreservedRows(before);
         assertThat(rows("GAME_RULE_ACTIVATIONS", "MODE")).isEqualTo(activation);
         var afterHistory = rows("\"flyway_schema_history\"", "\"installed_rank\"");
-        assertThat(afterHistory).hasSize(history.size() + 20).containsAll(history);
+        assertThat(afterHistory).hasSize(history.size() + 21).containsAll(history);
         assertThat(flyway.migrate().migrationsExecuted).isZero(); flyway.validate();
         assertPreservedRows(before);
         assertThat(rows("GAME_RULE_ACTIVATIONS", "MODE")).isEqualTo(activation);
@@ -569,7 +569,7 @@ class FlywayMigrationTest {
         for (String table : List.of("GAME_RULE_SETS", "GAME_RULE_TIERS", "GAME_RULE_LEVELS")) before.put(table, rows(table, "ID"));
         var activation = rows("GAME_RULE_ACTIVATIONS", "MODE");
         var history = rows("\"flyway_schema_history\"", "\"installed_rank\"");
-        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(19);
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(20);
         assertThat(column("GAME_RULE_SETS", "MAX_PER_SUBCATEGORY").type()).isEqualTo(Types.INTEGER);
         assertThat(column("GAME_RULE_SETS", "MAX_PER_SUBCATEGORY").nullable()).isFalse();
         assertPreservedRows(before);
@@ -579,7 +579,7 @@ class FlywayMigrationTest {
         });
         assertThat(rows("GAME_RULE_ACTIVATIONS", "MODE")).isEqualTo(activation);
         var afterHistory = rows("\"flyway_schema_history\"", "\"installed_rank\"");
-        assertThat(afterHistory).hasSize(history.size() + 19).containsAll(history);
+        assertThat(afterHistory).hasSize(history.size() + 20).containsAll(history);
         assertThat(flyway.migrate().migrationsExecuted).isZero(); flyway.validate();
         assertThat(rows("GAME_RULE_SETS", "ID")).isEqualTo(upgraded);
         assertThat(rows("GAME_RULE_ACTIVATIONS", "MODE")).isEqualTo(activation);
@@ -589,6 +589,10 @@ class FlywayMigrationTest {
     private void assertPreservedRows(Map<String, List<Map<String, Object>>> before) throws SQLException {
         for (var entry : before.entrySet()) {
             var after = rows(entry.getKey(), "ID");
+            if (entry.getKey().equals("GAME_RULE_SETS") && !entry.getValue().isEmpty()
+                    && !entry.getValue().getFirst().containsKey("SYSTEM_KEY")) {
+                after.forEach(row -> assertThat(row.remove("SYSTEM_KEY")).isNull());
+            }
             if (entry.getKey().equals("GAME_RULE_SETS") && !entry.getValue().isEmpty()
                     && !entry.getValue().getFirst().containsKey("MAX_PER_SUBCATEGORY")) {
                 after.forEach(row -> assertThat(row.remove("MAX_PER_SUBCATEGORY")).isEqualTo(2));

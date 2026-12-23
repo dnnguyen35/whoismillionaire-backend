@@ -9,7 +9,6 @@ import com.whoisthegambleking.backend.support.AuthenticationHttpSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -47,17 +46,12 @@ class GameRuleAdministrationIntegrationTest extends AuthenticationHttpSupport {
     }
 
     @Test
-    void activeAdminCreatesCompleteVersionWithOneSafeAuditInTheSameTransaction() throws Exception {
-        var actor = admin(); var id = administration.create(actor, input());
-        assertThat(id.version()).isEqualTo(7);
-        assertThat(jdbc.queryForObject("SELECT question_count FROM game_rule_sets WHERE id=?", Integer.class, id)).isEqualTo(2);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM game_rule_tiers WHERE rule_set_id=?", Integer.class, id)).isEqualTo(3);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM game_rule_levels WHERE rule_set_id=?", Integer.class, id)).isEqualTo(2);
-        var audit = jdbc.queryForMap("SELECT * FROM admin_audit_logs WHERE action='GAME_RULE_CREATED'");
-        assertThat(audit.get("ACTOR_ID")).isEqualTo(actor.playerId().toString());
-        assertThat(audit.get("TARGET_ID")).isEqualTo(id.toString());
-        assertThat(audit.get("SUMMARY")).isEqualTo("Created game rule version");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM game_rule_sets", Integer.class)).isEqualTo(1);
+    void activeAdminCannotCreateAnyVersionOrAudit() throws Exception {
+        var actor = admin();
+        var before = snapshot();
+        assertThatThrownBy(() -> administration.create(actor, input())).isInstanceOfSatisfying(AppException.class,
+                error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.GAME_RULE_MUTATION_DISABLED));
+        assertThat(snapshot()).isEqualTo(before);
     }
 
     @Test
@@ -84,16 +78,17 @@ class GameRuleAdministrationIntegrationTest extends AuthenticationHttpSupport {
         var actor = admin(); var before = snapshot(); var valid = input();
         var invalid = new GameRuleRequest(valid.tiers(), List.of(valid.levels().getFirst()), 10, 86400, true, true, true);
         assertThatThrownBy(() -> administration.create(actor, invalid)).isInstanceOfSatisfying(AppException.class,
-                error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.VALIDATION_ERROR));
+                error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.GAME_RULE_MUTATION_DISABLED));
         assertThat(snapshot()).isEqualTo(before);
     }
 
     @Test
-    void auditConstraintFailureRollsBackTheNewRootTiersAndLevels() throws Exception {
+    void disabledCreationCannotReachTheAuditInsertEvenWithARejectingConstraint() throws Exception {
         var actor = admin(); var before = snapshot();
         jdbc.execute("ALTER TABLE admin_audit_logs ADD CONSTRAINT ck_rule_audit_test CHECK (action <> 'GAME_RULE_CREATED')");
         try {
-            assertThatThrownBy(() -> administration.create(actor, input())).isInstanceOf(DataIntegrityViolationException.class);
+            assertThatThrownBy(() -> administration.create(actor, input())).isInstanceOfSatisfying(AppException.class,
+                    error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.GAME_RULE_MUTATION_DISABLED));
             assertThat(snapshot()).isEqualTo(before);
         } finally { jdbc.execute("ALTER TABLE admin_audit_logs DROP CONSTRAINT ck_rule_audit_test"); }
     }

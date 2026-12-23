@@ -27,6 +27,7 @@ import java.util.UUID;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class GameRuleSet {
     @Id private UUID id;
+    @Column(name = "system_key", length = 64, unique = true, updatable = false) private String systemKey;
     @Column(name = "question_count", nullable = false, updatable = false) private int questionCount;
     @Column(name = "presentation_seconds", nullable = false, updatable = false) private int presentationSeconds;
     @Column(name = "inactivity_seconds", nullable = false, updatable = false) private int inactivitySeconds;
@@ -48,7 +49,12 @@ public class GameRuleSet {
 
     // The owning service validates the complete definition before constructing it.
     public GameRuleSet(GameRuleRequest rules, Instant now) {
+        this(rules, now, null);
+    }
+
+    public GameRuleSet(GameRuleRequest rules, Instant now, String systemKey) {
         id = UuidCreator.getTimeOrderedEpoch(now);
+        this.systemKey = systemKey;
         createdAt = now;
         questionCount = rules.levels().size();
         presentationSeconds = rules.presentationSeconds();

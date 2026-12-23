@@ -19,6 +19,11 @@ public class GameRuleRepository {
     public void insert(GameRuleSet rules) { entities.persist(rules); }
     public Optional<GameRuleSet> findById(UUID id) { return Optional.ofNullable(entities.find(GameRuleSet.class, id)); }
 
+    public Optional<GameRuleSet> findBySystemKey(String systemKey) {
+        return entities.createQuery("select r from GameRuleSet r where r.systemKey = :key", GameRuleSet.class)
+                .setParameter("key", systemKey).getResultList().stream().findFirst();
+    }
+
     public Page<GameRuleSet> findPage(int page, int size) {
         var content = entities.createQuery("select r from GameRuleSet r order by r.createdAt desc, r.id desc", GameRuleSet.class)
                 .setFirstResult(page * size).setMaxResults(size).getResultList();

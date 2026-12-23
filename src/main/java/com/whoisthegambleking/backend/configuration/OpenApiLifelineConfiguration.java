@@ -78,7 +78,10 @@ public class OpenApiLifelineConfiguration {
                                 + "Missing suitable text returns GAME_LIFELINE_CONTENT_UNAVAILABLE without consumption or extension; never auto-approve or substitute another option. "
                                 + "Successful first use adds exactly 30 seconds to the existing timed deadline, not to arrival time; untimed expiresAt remains null. "
                                 + "Optional audio is requested separately and is not required to accept approved text."
-                        : "Tier 1 has three correct suggestions; tier 2 exactly two correct and one wrong; tier 3 each independently has 65% correctness. "
+                        : "For the saved fixed CHALLENGE_CLASSIC_V1 rule, first use unlocks at question 6 after correctly answering question 5. "
+                                + "Earlier first use returns GAME_LIFELINE_LOCKED (409) without consuming, drawing content or extending a deadline. "
+                                + "Legacy saved rules retain their original eligibility, and accepted receipts replay before this unlock check. "
+                                + "Tier 1 has three correct suggestions; tier 2 exactly two correct and one wrong; tier 3 each independently has 65% correctness. "
                                 + "Wrong suggestions respect options available at acceptance. Exactly three distinct enabled advisors provide APPROVED ASK_EXPERTS text "
                                 + "matching the exact question version and each chosen option, atomically in frozen panel order. "
                                 + "If any suitable member is missing, GAME_LIFELINE_CONTENT_UNAVAILABLE consumes nothing and extends nothing. "
@@ -118,6 +121,7 @@ public class OpenApiLifelineConfiguration {
                 failures(responses, ErrorCode.VALIDATION_ERROR, ErrorCode.UNSUPPORTED_MEDIA_TYPE,
                         ErrorCode.REQUEST_ID_CONFLICT, ErrorCode.GAME_LIFELINE_ALREADY_USED, ErrorCode.GAME_ANSWER_EXPIRED);
                 if (phone || experts) failures(responses, ErrorCode.GAME_LIFELINE_CONTENT_UNAVAILABLE);
+                if (experts) failures(responses, ErrorCode.GAME_LIFELINE_LOCKED);
             }
             operation.setResponses(responses);
             return operation;

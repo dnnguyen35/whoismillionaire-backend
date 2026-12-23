@@ -71,7 +71,7 @@ class OpenApiSchemaIntegrationTest extends AuthenticationHttpSupport {
                 assertThat(tags).contains(operation.get("tags").get(0).asString());
             }
         }
-        assertThat(ids).hasSize(81).doesNotHaveDuplicates();
+        assertThat(ids).hasSize(84).doesNotHaveDuplicates();
         assertThat(value.at("/paths/~1api~1game-sessions/post/operationId").asString()).isEqualTo("gameSession_create");
         assertThat(value.at("/paths/~1api~1auth~1register~1verify/post/operationId").asString()).isEqualTo("registration_verify");
         assertThat(value.get("paths").get("/api/game-sessions/{sessionId}/lifelines/fifty-fifty").get("post").get("tags").get(0).asString()).isEqualTo("Lifelines");
